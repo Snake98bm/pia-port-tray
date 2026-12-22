@@ -6,12 +6,13 @@
     <AssemblyName>PiaPortTray</AssemblyName>
     <RootNamespace>PiaPortTray</RootNamespace>
     <LangVersion>7.3</LangVersion>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>PIA Port Tray</Product>
     <Description>Keeps qBittorrent's listening port set to the port PIA forwards.</Description>
     <Prefer32Bit>false</Prefer32Bit>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <DebugType>none</DebugType>
     <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
