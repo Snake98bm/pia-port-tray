@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -7,23 +8,32 @@ namespace PiaPortTray
     static class Program
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
-            bool first;
-            using (var mutex = new Mutex(true, @"Local\PiaPortTray-single-instance", out first))
+            bool afterUpdate = args.Contains(SelfUpdate.UpdatedArg, StringComparer.OrdinalIgnoreCase);
+            using (var mutex = new Mutex(false, @"Local\PiaPortTray-single-instance"))
             {
-                if (!first)
+                // Started by the old copy after an update: give that copy a moment to close.
+                bool mine;
+                try { mine = mutex.WaitOne(afterUpdate ? 20000 : 0); }
+                catch (AbandonedMutexException) { mine = true; }
+                if (!mine)
                 {
-                    MessageBox.Show("PIA Port Tray is already running. Look for its icon in the tray, next to the clock.",
-                        "PIA Port Tray", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (!afterUpdate)
+                        MessageBox.Show("PIA Port Tray is already running. Look for its icon in the tray, next to the clock.",
+                            "PIA Port Tray", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.ThreadException += (s, e) => Log.Write("Unexpected error: " + e.Exception);
-                AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Unexpected error: " + e.ExceptionObject);
-                Application.Run(new TrayApp());
-                GC.KeepAlive(mutex);
+                try
+                {
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    Application.ThreadException += (s, e) => Log.Write("Unexpected error: " + e.Exception);
+                    AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Unexpected error: " + e.ExceptionObject);
+                    SelfUpdate.CleanUp();
+                    Application.Run(new TrayApp(afterUpdate));
+                }
+                finally { mutex.ReleaseMutex(); }
             }
         }
     }

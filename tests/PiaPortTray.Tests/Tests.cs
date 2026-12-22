@@ -403,6 +403,15 @@ namespace PiaPortTray.Tests
             Assert.Null(UpdateCheck.NewerThan(mine, json("banana", "")));
             Assert.Null(UpdateCheck.NewerThan(mine, "<html>rate limited</html>"));
             Assert.Null(UpdateCheck.NewerThan(mine, "{\"message\":\"Not Found\"}"));
+            // the exe to download: only from this project's releases, with GitHub's checksum when it gives one
+            string sum = new string('a', 64);
+            UpdateInfo withExe = UpdateCheck.NewerThan(mine, json("v1.0.8", ",\"assets\":[{\"name\":\"PiaPortTray-1.0.8.zip\",\"browser_download_url\":\"https://github.com/Snake98bm/pia-port-tray/releases/download/v1.0.8/PiaPortTray-1.0.8.zip\"},"
+                + "{\"name\":\"PiaPortTray.exe\",\"digest\":\"sha256:" + sum + "\",\"browser_download_url\":\"https://github.com/Snake98bm/pia-port-tray/releases/download/v1.0.8/PiaPortTray.exe\"}]"));
+            Assert.Equal("https://github.com/Snake98bm/pia-port-tray/releases/download/v1.0.8/PiaPortTray.exe", withExe.ExeUrl);
+            Assert.Equal(sum, withExe.Sha256);
+            Assert.Null(u.ExeUrl);
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v1.0.8", ",\"assets\":[{\"name\":\"PiaPortTray.exe\",\"browser_download_url\":\"https://example.com/PiaPortTray.exe\"}]")).ExeUrl);
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v1.0.8", ",\"assets\":[{\"name\":\"PiaPortTray.exe\",\"digest\":\"md5:abc\",\"browser_download_url\":\"https://github.com/Snake98bm/pia-port-tray/releases/download/v1.0.8/PiaPortTray.exe\"}]")).Sha256);
             // a link that is not this project's page is never opened
             Assert.Equal(UpdateCheck.ReleasesPage, UpdateCheck.NewerThan(mine, "{\"tag_name\":\"v9.0.0\",\"html_url\":\"https://example.com/evil\"}").PageUrl);
         }

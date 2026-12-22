@@ -25,6 +25,8 @@ namespace PiaPortTray
         readonly ToolStripMenuItem _miUpdate;
         long _nextUpdateCheckTicks = DateTime.UtcNow.AddSeconds(45).Ticks;
         bool _updateBusy;
+        bool _installing;
+        string _installFailedFor;
         UpdateInfo _update;        // a newer version that was found
         string _balloonUrl;        // page to open when the current notification is clicked
         Level? _lastLevel;
@@ -35,7 +37,7 @@ namespace PiaPortTray
             get { Version v = Assembly.GetExecutingAssembly().GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
         }
 
-        public TrayApp()
+        public TrayApp(bool afterUpdate = false)
         {
             _icoOk = MakeIcon(Color.FromArgb(46, 160, 67));
             _icoWarn = MakeIcon(Color.FromArgb(227, 160, 8));
@@ -94,7 +96,9 @@ namespace PiaPortTray
             // The program was moved: keep the sign-in entry pointing at this copy.
             try { if (Autostart.PointsElsewhere()) Autostart.Set(true); } catch { }
 
-            Log.Write("PIA Port Tray " + Version + " started.");
+            Log.Write("PIA Port Tray " + Version + (afterUpdate ? " started after an update." : " started."));
+            if (afterUpdate && _settings.NotifyOnChange)
+                _tray.ShowBalloonTip(5000, "PIA Port Tray", "Updated to version " + Version + ".", ToolTipIcon.Info);
             Rebuild();
             NetworkChange.NetworkAddressChanged += OnNetworkChanged;
             _timer.Tick += (s, e) => OnTick();
@@ -209,8 +213,45 @@ namespace PiaPortTray
 
         void UpdateMenuClicked()
         {
-            if (_update != null) OpenPage(_update.PageUrl);
-            else CheckForUpdate(true);
+            if (_update == null) CheckForUpdate(true);
+            else if (_update.ExeUrl != null) InstallUpdate(_update, true);
+            else OpenPage(_update.PageUrl);
+        }
+
+        /// <summary>Downloads the new exe, checks it, swaps it in and restarts into it.</summary>
+        async void InstallUpdate(UpdateInfo info, bool askedByUser)
+        {
+            if (_installing || _exiting) return;
+            if (_busy && !askedByUser) { _nextUpdateCheckTicks = DateTime.UtcNow.AddMinutes(2).Ticks; return; }
+            if (_busy) { if (askedByUser) MessageBox.Show("A check is running. Try again in a moment.", "PIA Port Tray"); return; }
+            _installing = true;
+            _busy = true; // no port check while the program file is being swapped
+            string agent = "PiaPortTray/" + Version;
+            string error = null;
+            try { await Task.Run(() => SelfUpdate.DownloadAndSwap(info, agent)); }
+            catch (Exception ex)
+            {
+                Exception inner = ex;
+                while (inner.InnerException != null) inner = inner.InnerException;
+                error = inner.Message;
+            }
+            _busy = false;
+            _installing = false;
+            if (_exiting) return;
+            if (error != null)
+            {
+                Log.Write("Update to " + info.Version + " failed: " + error);
+                _installFailedFor = info.Version; // do not retry by itself, the menu entry still works
+                _balloonUrl = info.PageUrl;
+                if (askedByUser) MessageBox.Show("The update could not be installed: " + error, "PIA Port Tray", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else _tray.ShowBalloonTip(10000, "PIA Port Tray " + info.Version + " is available",
+                    "It could not be installed by itself (" + Shorten(error, 120) + "). Click here to open the download page.", ToolTipIcon.Warning);
+                return;
+            }
+            Log.Write("Updated to " + info.Version + ". Restarting.");
+            try { SelfUpdate.StartNew(); }
+            catch (Exception ex) { Log.Write("Could not start the new version: " + ex.Message); }
+            Exit();
         }
 
         /// <summary>Asks GitHub for the newest release. Only tells, with a link: nothing is downloaded or installed.</summary>
@@ -253,13 +294,18 @@ namespace PiaPortTray
             {
                 bool isNews = _update == null || _update.Version != found.Version;
                 _update = found;
-                _miUpdate.Text = "Version " + found.Version + " is available (open download page)";
+                bool canInstall = found.ExeUrl != null;
+                _miUpdate.Text = "Version " + found.Version + " is available (" + (canInstall ? "install now" : "open download page") + ")";
                 if (isNews) Log.Write("Version " + found.Version + " is available: " + found.PageUrl);
-                if (isNews || askedByUser)
+                if (canInstall && !askedByUser && _settings.AutoInstallUpdates && _installFailedFor != found.Version)
+                {
+                    InstallUpdate(found, false);
+                }
+                else if (isNews || askedByUser)
                 {
                     _balloonUrl = found.PageUrl;
                     _tray.ShowBalloonTip(10000, "PIA Port Tray " + found.Version + " is available",
-                        "You have " + Version + ". Click here to open the download page.", ToolTipIcon.Info);
+                        "You have " + Version + ". " + (canInstall ? "Use \"install now\" in the tray menu, or click here for the download page." : "Click here to open the download page."), ToolTipIcon.Info);
                 }
             }
             else if (askedByUser)

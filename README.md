@@ -48,11 +48,16 @@ encrypted for your Windows account.
 
 ## Updates
 
-Once a day the program asks GitHub whether a newer release exists (switch this
-off in Settings). When there is one it shows a notification and a tray menu
-entry that open the download page. It does not download or install anything by
-itself. To update, close the program and put the new `PiaPortTray.exe` over the
-old one.
+Once a day the program asks GitHub whether a newer release exists. With
+"Install a new version by itself" ticked (the default) it downloads the new
+`PiaPortTray.exe` from this project's releases, checks it (GitHub's SHA-256 for
+the file, and that it really is this program in the announced version), swaps
+it in and restarts. With the box unticked it only tells you, and the tray menu
+has an "install now" entry. Both can be switched off in Settings.
+
+The program must be in a folder it can write to (not Program Files) to update
+itself. The exe is not code-signed: what you run is what this repository's
+GitHub Actions build published.
 
 ## Build
 
