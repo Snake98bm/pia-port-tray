@@ -23,6 +23,7 @@ namespace PiaPortTray
         bool _busy;
         bool _exiting;
         readonly ToolStripMenuItem _miUpdate;
+        readonly ToolStripMenuItem _miAutoUpdate;
         long _nextUpdateCheckTicks = DateTime.UtcNow.AddSeconds(45).Ticks;
         bool _updateBusy;
         bool _installing;
@@ -78,6 +79,8 @@ namespace PiaPortTray
             menu.Items.Add(new ToolStripMenuItem("Open log", null, (s, e) => OpenLog()));
             _miUpdate = new ToolStripMenuItem("Check for updates", null, (s, e) => UpdateMenuClicked());
             menu.Items.Add(_miUpdate);
+            _miAutoUpdate = new ToolStripMenuItem("Update automatically", null, (s, e) => ToggleAutoUpdate());
+            menu.Items.Add(_miAutoUpdate);
             _miAutostart = new ToolStripMenuItem("Start when I sign in to Windows", null, (s, e) => ToggleAutostart());
             menu.Items.Add(_miAutostart);
             menu.Items.Add(new ToolStripSeparator());
@@ -204,12 +207,26 @@ namespace PiaPortTray
         void RefreshMenu()
         {
             _miAutostart.Checked = Autostart.IsEnabled();
+            _miAutoUpdate.Checked = _settings.CheckForUpdates && _settings.AutoInstallUpdates;
             if (string.IsNullOrWhiteSpace(_settings.ApiKey)) { _miNext.Text = "Next check: after an API key is set"; return; }
             var next = new DateTime(Interlocked.Read(ref _nextCheckTicks), DateTimeKind.Utc).ToLocalTime();
             _miNext.Text = _busy ? "Checking now" : "Next check: " + next.ToShortTimeString();
         }
 
         // ---- updates -------------------------------------------------------
+
+        /// <summary>The tray tick: on = check once a day and install by itself. Off = no daily check
+        /// ("Check for updates" in the menu still works by hand).</summary>
+        void ToggleAutoUpdate()
+        {
+            bool on = !(_settings.CheckForUpdates && _settings.AutoInstallUpdates);
+            _settings.CheckForUpdates = on;
+            _settings.AutoInstallUpdates = on;
+            try { _settings.Save(); }
+            catch (Exception ex) { MessageBox.Show("Could not save the settings: " + ex.Message, "PIA Port Tray"); }
+            Log.Write("Automatic updates switched " + (on ? "on." : "off."));
+            if (on) { _installFailedFor = null; _nextUpdateCheckTicks = DateTime.UtcNow.AddSeconds(5).Ticks; }
+        }
 
         void UpdateMenuClicked()
         {
