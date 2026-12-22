@@ -22,6 +22,11 @@ namespace PiaPortTray
         long _nextCheckTicks;
         bool _busy;
         bool _exiting;
+        readonly ToolStripMenuItem _miUpdate;
+        long _nextUpdateCheckTicks = DateTime.UtcNow.AddSeconds(45).Ticks;
+        bool _updateBusy;
+        UpdateInfo _update;        // a newer version that was found
+        string _balloonUrl;        // page to open when the current notification is clicked
         Level? _lastLevel;
         SettingsForm _openSettings;
 
@@ -69,6 +74,8 @@ namespace PiaPortTray
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Settings...", null, (s, e) => ShowSettings()));
             menu.Items.Add(new ToolStripMenuItem("Open log", null, (s, e) => OpenLog()));
+            _miUpdate = new ToolStripMenuItem("Check for updates", null, (s, e) => UpdateMenuClicked());
+            menu.Items.Add(_miUpdate);
             _miAutostart = new ToolStripMenuItem("Start when I sign in to Windows", null, (s, e) => ToggleAutostart());
             menu.Items.Add(_miAutostart);
             menu.Items.Add(new ToolStripSeparator());
@@ -82,6 +89,7 @@ namespace PiaPortTray
             _tray.ContextMenuStrip = menu;
             _tray.Visible = true;
             _tray.DoubleClick += (s, e) => ShowSettings();
+            _tray.BalloonTipClicked += (s, e) => { if (_balloonUrl != null) OpenPage(_balloonUrl); };
 
             // The program was moved: keep the sign-in entry pointing at this copy.
             try { if (Autostart.PointsElsewhere()) Autostart.Set(true); } catch { }
@@ -125,6 +133,7 @@ namespace PiaPortTray
 
         void OnTick()
         {
+            if (!_exiting && _settings.CheckForUpdates && DateTime.UtcNow.Ticks >= _nextUpdateCheckTicks) CheckForUpdate(false);
             if (_busy || _exiting) return;
             if (string.IsNullOrWhiteSpace(_settings.ApiKey)) return;
             if (DateTime.UtcNow.Ticks >= Interlocked.Read(ref _nextCheckTicks)) RunCheck();
@@ -171,7 +180,10 @@ namespace PiaPortTray
 
             bool newProblem = r.Level == Level.Error && _lastLevel != Level.Error;
             if (_settings.NotifyOnChange && (r.PortChanged || r.Restarted || newProblem))
+            {
+                _balloonUrl = null;
                 _tray.ShowBalloonTip(5000, "PIA Port Tray", r.Summary, r.Level == Level.Error ? ToolTipIcon.Error : ToolTipIcon.Info);
+            }
             _lastLevel = r.Level;
         }
 
@@ -191,6 +203,76 @@ namespace PiaPortTray
             if (string.IsNullOrWhiteSpace(_settings.ApiKey)) { _miNext.Text = "Next check: after an API key is set"; return; }
             var next = new DateTime(Interlocked.Read(ref _nextCheckTicks), DateTimeKind.Utc).ToLocalTime();
             _miNext.Text = _busy ? "Checking now" : "Next check: " + next.ToShortTimeString();
+        }
+
+        // ---- updates -------------------------------------------------------
+
+        void UpdateMenuClicked()
+        {
+            if (_update != null) OpenPage(_update.PageUrl);
+            else CheckForUpdate(true);
+        }
+
+        /// <summary>Asks GitHub for the newest release. Only tells, with a link: nothing is downloaded or installed.</summary>
+        async void CheckForUpdate(bool askedByUser)
+        {
+            if (_updateBusy) return;
+            _updateBusy = true;
+            _nextUpdateCheckTicks = DateTime.UtcNow.AddHours(24).Ticks;
+            Version mine = Assembly.GetExecutingAssembly().GetName().Version;
+            UpdateInfo found = null;
+            string problem = null;
+            try
+            {
+                found = await Task.Run(() =>
+                {
+                    using (var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) })
+                    {
+                        http.DefaultRequestHeaders.UserAgent.ParseAdd("PiaPortTray/" + Version);
+                        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+                        using (var resp = http.GetAsync(UpdateCheck.LatestApi).GetAwaiter().GetResult())
+                        {
+                            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null; // no release published yet
+                            resp.EnsureSuccessStatusCode();
+                            return UpdateCheck.NewerThan(mine, resp.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                        }
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Exception inner = ex;
+                while (inner.InnerException != null) inner = inner.InnerException;
+                problem = inner.Message;
+                Log.Write("Update check failed: " + problem);
+            }
+            _updateBusy = false;
+            if (_exiting) return;
+
+            if (found != null)
+            {
+                bool isNews = _update == null || _update.Version != found.Version;
+                _update = found;
+                _miUpdate.Text = "Version " + found.Version + " is available (open download page)";
+                if (isNews) Log.Write("Version " + found.Version + " is available: " + found.PageUrl);
+                if (isNews || askedByUser)
+                {
+                    _balloonUrl = found.PageUrl;
+                    _tray.ShowBalloonTip(10000, "PIA Port Tray " + found.Version + " is available",
+                        "You have " + Version + ". Click here to open the download page.", ToolTipIcon.Info);
+                }
+            }
+            else if (askedByUser)
+            {
+                MessageBox.Show(problem != null ? "Could not check for updates: " + problem : "You have the newest version (" + Version + ").",
+                    "PIA Port Tray", MessageBoxButtons.OK, problem != null ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            }
+        }
+
+        static void OpenPage(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "PIA Port Tray"); }
         }
 
         // ---- menu actions --------------------------------------------------

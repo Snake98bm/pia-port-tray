@@ -387,6 +387,27 @@ namespace PiaPortTray.Tests
         }
 
         [Fact]
+        public void Update_check_offers_only_newer_full_releases_of_this_project()
+        {
+            var mine = new Version(1, 0, 7, 0);
+            Func<string, string, string> json = (tag, extra) => "{\"tag_name\":\"" + tag + "\",\"html_url\":\"https://github.com/Snake98bm/pia-port-tray/releases/tag/" + tag + "\"" + extra + "}";
+            UpdateInfo u = UpdateCheck.NewerThan(mine, json("v1.0.8", ""));
+            Assert.Equal("1.0.8", u.Version);
+            Assert.Equal("https://github.com/Snake98bm/pia-port-tray/releases/tag/v1.0.8", u.PageUrl);
+            Assert.Equal("1.10.0", UpdateCheck.NewerThan(mine, json("1.10", "")).Version);
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v1.0.7", "")));
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v1.0.6", "")));
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v1.1.0-beta.1", "")));
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v2.0.0", ",\"prerelease\":true")));
+            Assert.Null(UpdateCheck.NewerThan(mine, json("v2.0.0", ",\"draft\":true")));
+            Assert.Null(UpdateCheck.NewerThan(mine, json("banana", "")));
+            Assert.Null(UpdateCheck.NewerThan(mine, "<html>rate limited</html>"));
+            Assert.Null(UpdateCheck.NewerThan(mine, "{\"message\":\"Not Found\"}"));
+            // a link that is not this project's page is never opened
+            Assert.Equal(UpdateCheck.ReleasesPage, UpdateCheck.NewerThan(mine, "{\"tag_name\":\"v9.0.0\",\"html_url\":\"https://example.com/evil\"}").PageUrl);
+        }
+
+        [Fact]
         public void Ipv6_host_gets_brackets()
         {
             Assert.Equal("https://[fe80::1]:802", new SyncOptions().BaseUrl("fe80::1"));

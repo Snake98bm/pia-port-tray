@@ -23,6 +23,7 @@ namespace PiaPortTray
         readonly TextBox _qbtExe = new TextBox { Width = 260 };
         readonly NumericUpDown _interval = new NumericUpDown { Minimum = 30, Maximum = 86400, Width = 80 };
         readonly CheckBox _restartDht = new CheckBox { Text = "Restart qBittorrent when it has 0 DHT nodes", AutoSize = true };
+        readonly CheckBox _updates = new CheckBox { Text = "Check GitHub for a new version once a day and tell me", AutoSize = true };
         readonly CheckBox _notify = new CheckBox { Text = "Show a notification when the port changes or something fails", AutoSize = true };
         readonly CheckBox _autostart = new CheckBox { Text = "Start when I sign in to Windows", AutoSize = true };
         readonly Label _testResult = new Label { AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(3, 8, 3, 8) };
@@ -80,6 +81,7 @@ namespace PiaPortTray
             add("Check every (seconds)", _interval, null);
             add(null, _restartDht, null);
             add(null, _notify, null);
+            add(null, _updates, null);
             add(null, _autostart, null);
             add(null, _test, null);
             add(null, _testResult, null);
@@ -105,6 +107,7 @@ namespace PiaPortTray
             _interval.Value = Math.Max(30, Math.Min(86400, s.CheckSeconds));
             _restartDht.Checked = s.RestartOnNoDht;
             _notify.Checked = s.NotifyOnChange;
+            _updates.Checked = s.CheckForUpdates;
             _autoFind.Checked = s.AutoFind;
             _readOnStart.Checked = s.ReadQbtOnStart;
             _readQbt.Click += (a, b) => ReadFromQbt();
@@ -140,6 +143,7 @@ namespace PiaPortTray
                 CheckSeconds = (int)_interval.Value,
                 RestartOnNoDht = _restartDht.Checked,
                 NotifyOnChange = _notify.Checked,
+                CheckForUpdates = _updates.Checked,
                 AutoFind = _autoFind.Checked,
                 ReadQbtOnStart = _readOnStart.Checked
             };

@@ -36,13 +36,23 @@ no port, and red when qBittorrent cannot be reached or refuses the key.
 
 1. In qBittorrent: Options > WebUI > API Key > Generate, then copy the key
    (it starts with `qbt_`).
-2. Put `PiaPortTray.exe` in a folder that will stay, and run it.
-3. The Settings window opens the first time. Paste the key, check the Web UI
-   port, press Test, then Save.
+2. Download `PiaPortTray.exe` from the
+   [latest release](https://github.com/Snake98bm/pia-port-tray/releases/latest),
+   put it in a folder that will stay, and run it.
+3. The Settings window opens the first time. Press "Read from qBittorrent"
+   (or paste the key and set the Web UI port yourself), press Test, then Save.
 4. Tick "Start when I sign in to Windows" (also in the tray menu).
 
 Settings and the log are in `%AppData%\PiaPortTray`. The API key is saved
 encrypted for your Windows account.
+
+## Updates
+
+Once a day the program asks GitHub whether a newer release exists (switch this
+off in Settings). When there is one it shows a notification and a tray menu
+entry that open the download page. It does not download or install anything by
+itself. To update, close the program and put the new `PiaPortTray.exe` over the
+old one.
 
 ## Build
 
@@ -52,3 +62,6 @@ encrypted for your Windows account.
 The program targets .NET Framework 4.8, which is part of Windows 10 and 11, so
 the single exe needs nothing installed. It builds on Linux or Windows with the
 .NET SDK.
+
+A push to `main` with a new `<Version>` in `PiaPortTray.csproj` is built by
+GitHub Actions and published as a release.
