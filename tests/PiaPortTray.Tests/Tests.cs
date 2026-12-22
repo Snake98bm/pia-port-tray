@@ -353,6 +353,16 @@ namespace PiaPortTray.Tests
             Assert.Null(QbtIni.Parse("[Preferences]\nWebUI\\APIKey=qbt_short\n").ApiKey);
             Assert.Null(QbtIni.Parse("[Preferences]\nWebUI\\APIKey=abc_ABCDEFGHIJKLMNOPQRSTUVWXYZ12\n").ApiKey);
             Assert.Null(ini.ApiKey);
+
+            // qBittorrent 5.x layout: its own [WebUI] section, which wins over an old [Preferences] entry
+            QbtIni v5 = QbtIni.Parse("[Preferences]\r\nWebUI\\Port=8080\r\nGeneral\\Locale=en\r\n[WebUI]\r\nAPIKey=" + FakeQbt.Key
+                + "\r\nAddress=*\r\nEnabled=true\r\nHTTPS\\CertificatePath=C:\\x\\webui.crt\r\nHTTPS\\Enabled=true\r\nPort=802\r\nUsername=someone\r\n[Core]\r\nPort=5\r\n");
+            Assert.Equal(802, v5.Port);
+            Assert.True(v5.Https);
+            Assert.True(v5.Enabled);
+            Assert.Null(v5.SpecificAddress);
+            Assert.Equal(FakeQbt.Key, v5.ApiKey);
+            Assert.Equal(802, QbtIni.Parse("[WebUI]\nPort=802\n[Preferences]\nWebUI\\Port=8080\n").Port);
         }
 
         [Fact]

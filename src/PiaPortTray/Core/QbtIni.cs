@@ -30,28 +30,43 @@ namespace PiaPortTray.Core
             }
         }
 
+        /// <summary>qBittorrent 5.x keeps these in a [WebUI] section ("Port=802"); older versions kept them in
+        /// [Preferences] as "WebUI\Port=802". Both are read, and the [WebUI] section wins when a value is in both.</summary>
         public static QbtIni Parse(string text)
         {
             var r = new QbtIni();
-            bool inPrefs = false;
+            var fromNew = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string section = "";
             foreach (string raw in (text ?? "").Split('\n'))
             {
                 string line = raw.Trim();
-                if (line.StartsWith("[")) { inPrefs = line.Equals("[Preferences]", StringComparison.OrdinalIgnoreCase); continue; }
-                if (!inPrefs) continue;
+                if (line.StartsWith("[", StringComparison.Ordinal))
+                {
+                    section = line.Trim('[', ']').Trim();
+                    continue;
+                }
                 int eq = line.IndexOf('=');
                 if (eq <= 0) continue;
                 string key = line.Substring(0, eq).Trim();
                 string val = line.Substring(eq + 1).Trim().Trim('"');
-                if (key.Equals(@"WebUI\Port", StringComparison.OrdinalIgnoreCase))
+
+                bool isNew = section.Equals("WebUI", StringComparison.OrdinalIgnoreCase);
+                string name;
+                if (isNew) name = key;
+                else if (section.Equals("Preferences", StringComparison.OrdinalIgnoreCase) && key.StartsWith(@"WebUI\", StringComparison.OrdinalIgnoreCase)) name = key.Substring(6);
+                else continue;
+                if (!isNew && fromNew.Contains(name)) continue;
+                if (isNew) fromNew.Add(name);
+
+                if (name.Equals("Port", StringComparison.OrdinalIgnoreCase))
                 {
                     int p;
-                    if (int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out p) && p >= 1 && p <= 65535) r.Port = p;
+                    r.Port = int.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out p) && p >= 1 && p <= 65535 ? (int?)p : null;
                 }
-                else if (key.Equals(@"WebUI\HTTPS\Enabled", StringComparison.OrdinalIgnoreCase)) r.Https = val.Equals("true", StringComparison.OrdinalIgnoreCase);
-                else if (key.Equals(@"WebUI\Enabled", StringComparison.OrdinalIgnoreCase)) r.Enabled = val.Equals("true", StringComparison.OrdinalIgnoreCase);
-                else if (key.Equals(@"WebUI\Address", StringComparison.OrdinalIgnoreCase)) r.Address = val;
-                else if (key.Equals(@"WebUI\APIKey", StringComparison.OrdinalIgnoreCase)) r.ApiKey = LooksLikeApiKey(val) ? val : null;
+                else if (name.Equals(@"HTTPS\Enabled", StringComparison.OrdinalIgnoreCase)) r.Https = val.Equals("true", StringComparison.OrdinalIgnoreCase);
+                else if (name.Equals("Enabled", StringComparison.OrdinalIgnoreCase)) r.Enabled = val.Equals("true", StringComparison.OrdinalIgnoreCase);
+                else if (name.Equals("Address", StringComparison.OrdinalIgnoreCase)) r.Address = val;
+                else if (name.Equals("APIKey", StringComparison.OrdinalIgnoreCase)) r.ApiKey = LooksLikeApiKey(val) ? val : null;
             }
             return r;
         }
