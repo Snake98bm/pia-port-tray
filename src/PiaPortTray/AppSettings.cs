@@ -21,6 +21,7 @@ namespace PiaPortTray
         public int CheckSeconds = 300;
         public bool RestartOnNoDht = true;
         public bool NotifyOnChange = true;
+        public bool AutoFind = true;
 
         public static string Folder
         {
@@ -33,7 +34,7 @@ namespace PiaPortTray
             return new SyncOptions
             {
                 Host = Host, Port = Port, UseHttps = UseHttps, IgnoreCertificateErrors = IgnoreCertificateErrors,
-                ApiKey = ApiKey, RestartOnNoDht = RestartOnNoDht
+                ApiKey = ApiKey, RestartOnNoDht = RestartOnNoDht, AutoFind = AutoFind
             };
         }
 
@@ -42,7 +43,17 @@ namespace PiaPortTray
             var s = new AppSettings();
             try
             {
-                if (!File.Exists(FilePath)) return s;
+                if (!File.Exists(FilePath))
+                {
+                    // First run: start from what qBittorrent's own settings say about its Web UI.
+                    QbtIni ini = QbtIniFile.Read();
+                    if (ini != null)
+                    {
+                        if (ini.Port.HasValue) s.Port = ini.Port.Value;
+                        if (ini.Https.HasValue) s.UseHttps = ini.Https.Value;
+                    }
+                    return s;
+                }
                 Dictionary<string, object> d = MiniJson.ParseObject(File.ReadAllText(FilePath));
                 s.Host = MiniJson.GetString(d, "host") ?? s.Host;
                 s.Port = Clamp((int)(MiniJson.GetLong(d, "port") ?? s.Port), 1, 65535);
@@ -53,6 +64,7 @@ namespace PiaPortTray
                 s.CheckSeconds = Clamp((int)(MiniJson.GetLong(d, "checkSeconds") ?? s.CheckSeconds), 30, 86400);
                 s.RestartOnNoDht = MiniJson.GetBool(d, "restartOnNoDht") ?? s.RestartOnNoDht;
                 s.NotifyOnChange = MiniJson.GetBool(d, "notifyOnChange") ?? s.NotifyOnChange;
+                s.AutoFind = MiniJson.GetBool(d, "autoFind") ?? s.AutoFind;
                 s.ApiKey = Unprotect(MiniJson.GetString(d, "apiKeyProtected"));
             }
             catch (Exception ex)
@@ -72,7 +84,7 @@ namespace PiaPortTray
                 { "apiKeyProtected", Protect(ApiKey) },
                 { "piactlPath", PiactlPath }, { "qbtExePath", QbtExePath },
                 { "checkSeconds", CheckSeconds }, { "restartOnNoDht", RestartOnNoDht },
-                { "notifyOnChange", NotifyOnChange }
+                { "notifyOnChange", NotifyOnChange }, { "autoFind", AutoFind }
             };
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, MiniJson.Write(d));

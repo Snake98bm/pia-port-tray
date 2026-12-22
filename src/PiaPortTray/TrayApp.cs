@@ -96,7 +96,7 @@ namespace PiaPortTray
             SyncOptions o = s.ToSyncOptions();
             _sync = new PortSync(o, new PiaCtl(s.PiactlPath), VpnAdapter.FindAddress,
                 url => new QbtClient(url, o.ApiKey, o.IgnoreCertificateErrors),
-                new WinQbtProcess(s.QbtExePath), Log.Write);
+                new WinQbtProcess(s.QbtExePath), Log.Write, QbtIniFile.BoundAddress);
         }
 
         void ScheduleIn(int seconds) { Interlocked.Exchange(ref _nextCheckTicks, DateTime.UtcNow.AddSeconds(seconds).Ticks); }
@@ -150,6 +150,7 @@ namespace PiaPortTray
         {
             _tray.Icon = level == Level.Ok ? _icoOk : level == Level.Warn ? _icoWarn : _icoError;
             _miStatus.Text = DateTime.Now.ToShortTimeString() + "  " + Shorten(text, 110);
+            _miStatus.ToolTipText = text;
             _tray.Text = Shorten("PIA Port Tray: " + text, 63); // Windows allows 63 characters here
         }
 
@@ -173,6 +174,7 @@ namespace PiaPortTray
 
         string CurrentBaseUrl()
         {
+            if (_sync != null && _sync.LastGoodUrl != null) return _sync.LastGoodUrl;
             SyncOptions o = _settings.ToSyncOptions();
             bool auto = string.IsNullOrWhiteSpace(o.Host) || o.Host.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
             string host = auto ? VpnAdapter.FindAddress() : o.Host.Trim();

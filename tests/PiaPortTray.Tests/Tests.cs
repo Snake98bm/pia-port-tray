@@ -287,6 +287,91 @@ namespace PiaPortTray.Tests
         }
 
         [Fact]
+        public void Https_setting_against_a_plain_http_port_falls_back_to_http()
+        {
+            PortSync sync = Make(o => o.UseHttps = true);
+            CheckResult r = sync.RunOnce();
+            Assert.Equal(Level.Ok, r.Level);
+            Assert.Equal(43210, _qbt.ListenPort);
+            Assert.StartsWith("http://", sync.LastGoodUrl);
+            Assert.Contains(_log, l => l.Contains("Using http://"));
+            // the next check goes straight to the address that worked
+            int before = _qbt.Requests.Count;
+            sync.RunOnce();
+            Assert.Equal(before + 2, _qbt.Requests.Count);
+        }
+
+        [Fact]
+        public void Https_setting_against_a_plain_http_port_says_untick_https_when_auto_find_is_off()
+        {
+            CheckResult r = Make(o => { o.UseHttps = true; o.AutoFind = false; }).RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Contains("Untick \"Use HTTPS\"", r.Summary);
+            Assert.Equal(1111, _qbt.ListenPort);
+        }
+
+        [Fact]
+        public void Auto_address_falls_back_to_this_pc_when_the_vpn_address_does_not_answer()
+        {
+            _vpn = "127.0.0.2"; // nothing listens there
+            PortSync sync = Make();
+            CheckResult r = sync.RunOnce();
+            Assert.Equal(Level.Ok, r.Level);
+            Assert.Contains("//127.0.0.1:", sync.LastGoodUrl);
+            Assert.Equal(43210, _qbt.ListenPort);
+        }
+
+        [Fact]
+        public void Fixed_address_is_never_swapped_for_another_one()
+        {
+            _vpn = null;
+            CheckResult r = Make(o => o.Host = "127.0.0.2").RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Equal(1111, _qbt.ListenPort);
+        }
+
+        [Fact]
+        public void Wrong_key_is_not_retried_on_other_addresses()
+        {
+            Make(o => o.UseHttps = false, "qbt_wrong").RunOnce();
+            Assert.Single(_qbt.Requests);
+        }
+
+        [Fact]
+        public void Qbittorrent_ini_is_read()
+        {
+            QbtIni ini = QbtIni.Parse("[BitTorrent]\r\nSession\\Port=1234\r\nWebUI\\Port=1\r\n[Preferences]\r\nWebUI\\Address=*\r\nWebUI\\Enabled=true\r\nWebUI\\HTTPS\\Enabled=true\r\nWebUI\\Port=802\r\n[RSS]\r\nWebUI\\Port=5\r\n");
+            Assert.Equal(802, ini.Port);
+            Assert.True(ini.Https);
+            Assert.True(ini.Enabled);
+            Assert.Null(ini.SpecificAddress);
+            Assert.Equal("10.1.2.3", QbtIni.Parse("[Preferences]\nWebUI\\Address=10.1.2.3\nWebUI\\Port=99999\n").SpecificAddress);
+            Assert.Null(QbtIni.Parse("[Preferences]\nWebUI\\Port=99999\n").Port);
+            Assert.Null(QbtIni.Parse("").Https);
+        }
+
+        [Fact]
+        public void Closed_port_says_nothing_is_listening()
+        {
+            _qbt.Dispose();
+            string why = Make().RunOnce().Summary;
+            Assert.Contains("Nothing is listening", why);
+        }
+
+        [Fact]
+        public void Open_port_that_says_nothing_is_reported_as_silent()
+        {
+            var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            try
+            {
+                int port = ((IPEndPoint)l.LocalEndpoint).Port;
+                Assert.Equal(ConnectionProbe.Answer.Silent, ConnectionProbe.Ask("127.0.0.1", port, 500));
+            }
+            finally { l.Stop(); }
+        }
+
+        [Fact]
         public void Ipv6_host_gets_brackets()
         {
             Assert.Equal("https://[fe80::1]:802", new SyncOptions().BaseUrl("fe80::1"));

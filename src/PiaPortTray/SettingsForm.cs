@@ -12,6 +12,8 @@ namespace PiaPortTray
         readonly TextBox _host = new TextBox { Width = 260 };
         readonly NumericUpDown _port = new NumericUpDown { Minimum = 1, Maximum = 65535, Width = 80 };
         readonly CheckBox _https = new CheckBox { Text = "Use HTTPS", AutoSize = true };
+        readonly CheckBox _autoFind = new CheckBox { Text = "If that fails, try HTTP or HTTPS and this PC's other addresses", AutoSize = true };
+        readonly Button _readQbt = new Button { Text = "Read from qBittorrent", AutoSize = true };
         readonly CheckBox _ignoreCert = new CheckBox { Text = "Accept a self-signed certificate", AutoSize = true };
         readonly TextBox _apiKey = new TextBox { Width = 260, UseSystemPasswordChar = true };
         readonly CheckBox _showKey = new CheckBox { Text = "Show", AutoSize = true };
@@ -64,6 +66,9 @@ namespace PiaPortTray
             add("Web UI port", _port, null);
             add(null, _https, null);
             add(null, _ignoreCert, null);
+            add(null, _autoFind, null);
+            add(null, _readQbt, null);
+            add(null, note("Reads the Web UI port, HTTP or HTTPS, and address from qBittorrent's own settings file."), null);
             add("API key", _apiKey, _showKey);
             add(null, note("In qBittorrent 5.2 or newer: Options > WebUI > API Key > Generate. The key starts with qbt_. It is saved encrypted for your Windows account."), null);
             add("piactl program", _piactl, browsePia);
@@ -97,6 +102,8 @@ namespace PiaPortTray
             _interval.Value = Math.Max(30, Math.Min(86400, s.CheckSeconds));
             _restartDht.Checked = s.RestartOnNoDht;
             _notify.Checked = s.NotifyOnChange;
+            _autoFind.Checked = s.AutoFind;
+            _readQbt.Click += (a, b) => ReadFromQbt();
             _autostart.Checked = autostartOn;
 
             _https.CheckedChanged += (a, b) => _ignoreCert.Enabled = _https.Checked;
@@ -128,8 +135,24 @@ namespace PiaPortTray
                 QbtExePath = _qbtExe.Text.Trim(),
                 CheckSeconds = (int)_interval.Value,
                 RestartOnNoDht = _restartDht.Checked,
-                NotifyOnChange = _notify.Checked
+                NotifyOnChange = _notify.Checked,
+                AutoFind = _autoFind.Checked
             };
+        }
+
+        void ReadFromQbt()
+        {
+            QbtIni ini = QbtIniFile.Read();
+            _testResult.ForeColor = SystemColors.ControlText;
+            if (ini == null) { _testResult.Text = "qBittorrent's settings file was not found at " + QbtIniFile.FilePath + "."; return; }
+            if (ini.Port.HasValue) _port.Value = ini.Port.Value;
+            if (ini.Https.HasValue) _https.Checked = ini.Https.Value;
+            string bound = ini.SpecificAddress;
+            if (bound != null) _host.Text = bound;
+            _testResult.Text = "qBittorrent's settings say: Web UI " + (ini.Enabled == false ? "is switched OFF, " : "")
+                + "port " + (ini.Port.HasValue ? ini.Port.Value.ToString() : "not set (default 8080)")
+                + ", " + (ini.Https == true ? "HTTPS" : "HTTP")
+                + ", address " + (bound ?? "any (so \"auto\" is fine)") + ". Filled in above. Press Test.";
         }
 
         async void RunTest()
@@ -142,8 +165,9 @@ namespace PiaPortTray
             bool good;
             try
             {
-                Tuple<bool, string> r = await Task.Run(() => Probe(s));
+                Tuple<bool, string, bool?> r = await Task.Run(() => Probe(s));
                 good = r.Item1; text = r.Item2;
+                if (r.Item3.HasValue && !IsDisposed) _https.Checked = r.Item3.Value;
             }
             catch (Exception ex) { good = false; text = ex.Message; }
             if (IsDisposed) return;
@@ -152,13 +176,13 @@ namespace PiaPortTray
             _test.Enabled = true;
         }
 
-        /// <summary>Reads everything a check reads but changes nothing.</summary>
-        static Tuple<bool, string> Probe(AppSettings s)
+        /// <summary>Reads everything a check reads but changes nothing in qBittorrent.
+        /// The third value is set when the working connection is HTTP while HTTPS was ticked, or the other way round.</summary>
+        static Tuple<bool, string, bool?> Probe(AppSettings s)
         {
             SyncOptions o = s.ToSyncOptions();
-            bool auto = string.IsNullOrWhiteSpace(o.Host) || o.Host.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
-            string host = auto ? VpnAdapter.FindAddress() : o.Host.Trim();
-            if (string.IsNullOrEmpty(host)) return Tuple.Create(false, "PIA is not connected (no VPN adapter address).");
+            string host = o.HostIsAuto ? VpnAdapter.FindAddress() : o.Host.Trim();
+            if (string.IsNullOrEmpty(host)) return Tuple.Create(false, "PIA is not connected (no VPN adapter address).", (bool?)null);
 
             string pia;
             try
@@ -166,19 +190,24 @@ namespace PiaPortTray
                 PortReading reading = new PiaCtl(s.PiactlPath).GetForwardedPort();
                 pia = reading.Port.HasValue ? "PIA port " + reading.Port.Value : "PIA has no forwarded port (" + reading.State + ")";
             }
-            catch (Exception ex) { return Tuple.Create(false, "Could not run piactl: " + ex.Message); }
+            catch (Exception ex) { return Tuple.Create(false, "Could not run piactl: " + ex.Message, (bool?)null); }
 
             try
             {
-                using (var client = new QbtClient(o.BaseUrl(host), s.ApiKey, s.IgnoreCertificateErrors))
+                Connected c = QbtConnector.Connect(o, PortSync.Hosts(o, host, QbtIniFile.BoundAddress),
+                    url => new QbtClient(url, s.ApiKey, s.IgnoreCertificateErrors), null, null);
+                using ((IDisposable)c.Client)
                 {
-                    Dictionary<string, object> prefs = client.GetPreferences();
-                    Dictionary<string, object> info = client.GetTransferInfo();
-                    return Tuple.Create(true, "Works. " + pia + ". qBittorrent at " + o.BaseUrl(host) + " listens on port "
-                        + MiniJson.GetLong(prefs, "listen_port") + ", DHT nodes: " + MiniJson.GetLong(info, "dht_nodes") + ". Nothing was changed.");
+                    Dictionary<string, object> info = c.Client.GetTransferInfo();
+                    bool schemeDiffers = c.Https != o.UseHttps;
+                    string text = "Works. " + pia + ". qBittorrent at " + c.Url + " listens on port "
+                        + MiniJson.GetLong(c.Preferences, "listen_port") + ", DHT nodes: " + MiniJson.GetLong(info, "dht_nodes") + ".";
+                    if (schemeDiffers) text += " It answers " + (c.Https ? "HTTPS" : "plain HTTP") + ", so the \"Use HTTPS\" box was changed to match. Press Save.";
+                    else if (c.Url != o.BaseUrl(host)) text += " The address as set did not answer, this one was found automatically.";
+                    return Tuple.Create(true, text, schemeDiffers ? (bool?)c.Https : null);
                 }
             }
-            catch (QbtException ex) { return Tuple.Create(false, pia + ". " + ex.Message); }
+            catch (QbtException ex) { return Tuple.Create(false, pia + ". " + ex.Message, (bool?)null); }
         }
     }
 }
