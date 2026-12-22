@@ -78,9 +78,10 @@ namespace PiaPortTray
             _timer.Tick += (s, e) => OnTick();
             _timer.Start();
 
-            if (string.IsNullOrWhiteSpace(_settings.ApiKey))
+            if (string.IsNullOrWhiteSpace(_settings.ApiKey) || !System.IO.File.Exists(AppSettings.FilePath))
             {
-                SetStatus(Level.Warn, "No API key yet. Open Settings.");
+                // First run (or no key): show Settings. A key found in qBittorrent's own settings is already filled in.
+                SetStatus(Level.Warn, string.IsNullOrWhiteSpace(_settings.ApiKey) ? "No API key yet. Open Settings." : "First run. Check the settings and press Save.");
                 var first = new System.Windows.Forms.Timer { Interval = 300 };
                 first.Tick += (s, e) => { first.Stop(); first.Dispose(); ShowSettings(); };
                 first.Start();
@@ -133,8 +134,22 @@ namespace PiaPortTray
             Show(r);
         }
 
+        /// <summary>qBittorrent refused the key: when its own settings now hold a different key (it was regenerated), take that one.</summary>
+        bool AdoptNewKey()
+        {
+            QbtIni ini = QbtIniFile.Read();
+            if (ini == null || ini.ApiKey == null || ini.ApiKey == _settings.ApiKey) return false;
+            _settings.ApiKey = ini.ApiKey;
+            try { _settings.Save(); } catch (Exception ex) { Log.Write("Could not save the settings: " + ex.Message); }
+            Log.Write("qBittorrent has a new API key. Using it from now on.");
+            Rebuild();
+            ScheduleIn(1);
+            return true;
+        }
+
         void Show(CheckResult r)
         {
+            if (r.KeyRefused && AdoptNewKey()) return;
             SetStatus(r.Level, r.Summary);
             _miPorts.Text = "PIA port: " + (r.PiaPort.HasValue ? r.PiaPort.Value.ToString() : "none")
                             + "    qBittorrent port: " + (r.QbtPort.HasValue ? r.QbtPort.Value.ToString() : "unknown")

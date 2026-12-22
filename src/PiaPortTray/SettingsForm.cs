@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using PiaPortTray.Core;
@@ -61,14 +62,14 @@ namespace PiaPortTray
             var browseQbt = new Button { Text = "Browse...", AutoSize = true };
             browseQbt.Click += (a, b) => Browse(_qbtExe, "qbittorrent.exe|qbittorrent.exe|Programs|*.exe");
 
+            add(null, _readQbt, null);
+            add(null, note("Fills in the Web UI port, HTTP or HTTPS, address, API key and program location from qBittorrent's own settings on this PC."), null);
             add("qBittorrent address", _host, null);
             add(null, note("Leave as \"auto\" to use the PIA adapter's own address, as the old script did. Or type an address such as 127.0.0.1."), null);
             add("Web UI port", _port, null);
             add(null, _https, null);
             add(null, _ignoreCert, null);
             add(null, _autoFind, null);
-            add(null, _readQbt, null);
-            add(null, note("Reads the Web UI port, HTTP or HTTPS, and address from qBittorrent's own settings file."), null);
             add("API key", _apiKey, _showKey);
             add(null, note("In qBittorrent 5.2 or newer: Options > WebUI > API Key > Generate. The key starts with qbt_. It is saved encrypted for your Windows account."), null);
             add("piactl program", _piactl, browsePia);
@@ -144,15 +145,22 @@ namespace PiaPortTray
         {
             QbtIni ini = QbtIniFile.Read();
             _testResult.ForeColor = SystemColors.ControlText;
+            string exe = WinQbtProcess.FindExe();
+            if (exe != null) _qbtExe.Text = exe;
+            if (File.Exists(PiaCtl.DefaultPath) && !File.Exists(_piactl.Text.Trim())) _piactl.Text = PiaCtl.DefaultPath;
             if (ini == null) { _testResult.Text = "qBittorrent's settings file was not found at " + QbtIniFile.FilePath + "."; return; }
             if (ini.Port.HasValue) _port.Value = ini.Port.Value;
             if (ini.Https.HasValue) _https.Checked = ini.Https.Value;
             string bound = ini.SpecificAddress;
             if (bound != null) _host.Text = bound;
+            if (ini.ApiKey != null) _apiKey.Text = ini.ApiKey;
             _testResult.Text = "qBittorrent's settings say: Web UI " + (ini.Enabled == false ? "is switched OFF, " : "")
                 + "port " + (ini.Port.HasValue ? ini.Port.Value.ToString() : "not set (default 8080)")
                 + ", " + (ini.Https == true ? "HTTPS" : "HTTP")
-                + ", address " + (bound ?? "any (so \"auto\" is fine)") + ". Filled in above. Press Test.";
+                + ", address " + (bound ?? "any (so \"auto\" is fine)") + ". "
+                + (ini.ApiKey != null ? "API key found. " : "No API key there yet: in qBittorrent use Options > WebUI > API Key > Generate, then press this again. ")
+                + (exe != null ? "Program: " + exe + ". " : "The qBittorrent program was not found. ")
+                + "Filled in above. Press Test.";
         }
 
         async void RunTest()

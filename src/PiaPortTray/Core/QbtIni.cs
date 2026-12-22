@@ -11,6 +11,14 @@ namespace PiaPortTray.Core
         public bool? Https;      // WebUI\HTTPS\Enabled
         public string Address;   // WebUI\Address ("*" or empty = every address)
         public bool? Enabled;    // WebUI\Enabled
+        public string ApiKey;    // WebUI\APIKey (qBittorrent 5.2+, "qbt_" + 28 characters), null when none or malformed
+
+        public static bool LooksLikeApiKey(string key)
+        {
+            if (key == null || key.Length != 32 || !key.StartsWith("qbt_", StringComparison.Ordinal)) return false;
+            foreach (char c in key) if (!(c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
+            return true;
+        }
 
         /// <summary>The address when the Web UI is tied to one address, else null.</summary>
         public string SpecificAddress
@@ -43,6 +51,7 @@ namespace PiaPortTray.Core
                 else if (key.Equals(@"WebUI\HTTPS\Enabled", StringComparison.OrdinalIgnoreCase)) r.Https = val.Equals("true", StringComparison.OrdinalIgnoreCase);
                 else if (key.Equals(@"WebUI\Enabled", StringComparison.OrdinalIgnoreCase)) r.Enabled = val.Equals("true", StringComparison.OrdinalIgnoreCase);
                 else if (key.Equals(@"WebUI\Address", StringComparison.OrdinalIgnoreCase)) r.Address = val;
+                else if (key.Equals(@"WebUI\APIKey", StringComparison.OrdinalIgnoreCase)) r.ApiKey = LooksLikeApiKey(val) ? val : null;
             }
             return r;
         }

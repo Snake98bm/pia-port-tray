@@ -23,8 +23,9 @@ When qBittorrent does not answer at the address as set, the program looks at
 the port to see whether it speaks HTTP or HTTPS, and also tries the address the
 Web UI is tied to in qBittorrent's settings and 127.0.0.1, then uses what
 answers (switch this off in Settings if you do not want it). "Read from
-qBittorrent" in Settings fills in the Web UI port, HTTP or HTTPS and address
-from `%AppData%\qBittorrent\qBittorrent.ini`.
+qBittorrent" in Settings fills in the Web UI port, HTTP or HTTPS, address and
+the API key from `%AppData%\qBittorrent\qBittorrent.ini`. When the key is
+regenerated in qBittorrent later, the program picks up the new one by itself.
 
 The tray icon is green when all is well, amber when PIA is not connected or has
 no port, and red when qBittorrent cannot be reached or refuses the key.

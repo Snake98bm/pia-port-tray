@@ -10,6 +10,7 @@ namespace PiaPortTray.Core
 {
     public class QbtException : Exception
     {
+        public bool KeyRefused;
         public QbtException(string message, Exception inner = null) : base(message, inner) { }
     }
 
@@ -62,7 +63,7 @@ namespace PiaPortTray.Core
                     {
                         string body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                         if (resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden)
-                            throw new QbtException("qBittorrent refused the API key (HTTP " + (int)resp.StatusCode + "). Check the key in Settings. API keys need qBittorrent 5.2 or newer.");
+                            throw new QbtException("qBittorrent refused the API key (HTTP " + (int)resp.StatusCode + "). Check the key in Settings. API keys need qBittorrent 5.2 or newer.") { KeyRefused = true };
                         if (!resp.IsSuccessStatusCode)
                             throw new QbtException("qBittorrent answered HTTP " + (int)resp.StatusCode + " for " + path + ".");
                         return body;

@@ -51,6 +51,7 @@ namespace PiaPortTray
                     {
                         if (ini.Port.HasValue) s.Port = ini.Port.Value;
                         if (ini.Https.HasValue) s.UseHttps = ini.Https.Value;
+                        if (ini.ApiKey != null) s.ApiKey = ini.ApiKey;
                     }
                     return s;
                 }

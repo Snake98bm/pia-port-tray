@@ -43,12 +43,46 @@ namespace PiaPortTray
             }
         }
 
+        /// <summary>Where qBittorrent is installed: the running copy first, then what its installer wrote in the registry,
+        /// then the usual folder. Null when none of them is there.</summary>
+        public static string FindExe()
+        {
+            Process[] ps = Find();
+            try { RememberPath(ps); }
+            finally { foreach (Process p in ps) p.Dispose(); }
+            if (!string.IsNullOrEmpty(_lastSeenPath) && File.Exists(_lastSeenPath)) return _lastSeenPath;
+
+            string[] keys = { @"SOFTWARE\qBittorrent", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\qBittorrent" };
+            foreach (Microsoft.Win32.RegistryHive hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
+                foreach (Microsoft.Win32.RegistryView view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
+                    foreach (string keyName in keys)
+                    {
+                        try
+                        {
+                            using (var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view))
+                            using (var key = root.OpenSubKey(keyName, false))
+                            {
+                                string dir = key == null ? null : key.GetValue("InstallLocation") as string;
+                                if (string.IsNullOrWhiteSpace(dir)) continue;
+                                string exe = Path.Combine(dir.Trim().Trim('"'), "qbittorrent.exe");
+                                if (File.Exists(exe)) return exe;
+                            }
+                        }
+                        catch { }
+                    }
+
+            foreach (Environment.SpecialFolder f in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+            {
+                string def = Path.Combine(Environment.GetFolderPath(f), "qBittorrent", "qbittorrent.exe");
+                if (File.Exists(def)) return def;
+            }
+            return null;
+        }
+
         string ExePath()
         {
             if (_configuredPath.Length > 0 && File.Exists(_configuredPath)) return _configuredPath;
-            if (!string.IsNullOrEmpty(_lastSeenPath) && File.Exists(_lastSeenPath)) return _lastSeenPath;
-            string def = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "qBittorrent", "qbittorrent.exe");
-            return File.Exists(def) ? def : null;
+            return FindExe();
         }
 
         public void Restart(IQbtClient client)

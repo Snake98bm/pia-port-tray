@@ -14,6 +14,7 @@ namespace PiaPortTray.Core
         public long? DhtNodes;
         public bool PortChanged;
         public bool Restarted;
+        public bool KeyRefused;
         public DateTime When = DateTime.Now;
     }
 
@@ -77,6 +78,7 @@ namespace PiaPortTray.Core
             catch (QbtException ex)
             {
                 r.Level = Level.Error;
+                r.KeyRefused = ex.KeyRefused;
                 r.Summary = ex.InnerException != null && !_proc.IsRunning() ? "qBittorrent is not running." : ex.Message;
             }
             catch (Exception ex)

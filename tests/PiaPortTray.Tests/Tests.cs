@@ -131,6 +131,7 @@ namespace PiaPortTray.Tests
             CheckResult r = Make(null, "qbt_wrong").RunOnce();
             Assert.Equal(Level.Error, r.Level);
             Assert.Contains("refused the API key", r.Summary);
+            Assert.True(r.KeyRefused);
             Assert.Equal(1111, _qbt.ListenPort);
             Assert.Equal(0, _proc.Restarts);
         }
@@ -348,6 +349,10 @@ namespace PiaPortTray.Tests
             Assert.Equal("10.1.2.3", QbtIni.Parse("[Preferences]\nWebUI\\Address=10.1.2.3\nWebUI\\Port=99999\n").SpecificAddress);
             Assert.Null(QbtIni.Parse("[Preferences]\nWebUI\\Port=99999\n").Port);
             Assert.Null(QbtIni.Parse("").Https);
+            Assert.Equal(FakeQbt.Key, QbtIni.Parse("[Preferences]\r\nWebUI\\APIKey=" + FakeQbt.Key + "\r\n").ApiKey);
+            Assert.Null(QbtIni.Parse("[Preferences]\nWebUI\\APIKey=qbt_short\n").ApiKey);
+            Assert.Null(QbtIni.Parse("[Preferences]\nWebUI\\APIKey=abc_ABCDEFGHIJKLMNOPQRSTUVWXYZ12\n").ApiKey);
+            Assert.Null(ini.ApiKey);
         }
 
         [Fact]
