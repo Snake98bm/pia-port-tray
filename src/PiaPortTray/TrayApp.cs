@@ -38,6 +38,20 @@ namespace PiaPortTray
             _icoIdle = MakeIcon(Color.FromArgb(128, 128, 128));
 
             _settings = AppSettings.Load();
+            bool firstRun = !System.IO.File.Exists(AppSettings.FilePath);
+            if (_settings.ReadQbtOnStart && !firstRun)
+            {
+                try
+                {
+                    System.Collections.Generic.List<string> changed = _settings.ApplyFromQbt();
+                    if (changed.Count > 0)
+                    {
+                        _settings.Save();
+                        Log.Write("Read from qBittorrent at start, changed: " + string.Join(", ", changed) + ".");
+                    }
+                }
+                catch (Exception ex) { Log.Write("Could not read qBittorrent's settings at start: " + ex.Message); }
+            }
 
             var menu = new ContextMenuStrip();
             menu.Items.Add(new ToolStripMenuItem("PIA Port Tray " + Version) { Enabled = false });

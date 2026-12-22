@@ -26,6 +26,9 @@ answers (switch this off in Settings if you do not want it). "Read from
 qBittorrent" in Settings fills in the Web UI port, HTTP or HTTPS, address and
 the API key from `%AppData%\qBittorrent\qBittorrent.ini`. When the key is
 regenerated in qBittorrent later, the program picks up the new one by itself.
+With "Read these from qBittorrent every time this program starts" ticked (the
+default), the same values are read again at each start, and what changed is
+written to the log.
 
 The tray icon is green when all is well, amber when PIA is not connected or has
 no port, and red when qBittorrent cannot be reached or refuses the key.

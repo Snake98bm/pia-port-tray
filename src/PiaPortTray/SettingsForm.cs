@@ -14,6 +14,7 @@ namespace PiaPortTray
         readonly NumericUpDown _port = new NumericUpDown { Minimum = 1, Maximum = 65535, Width = 80 };
         readonly CheckBox _https = new CheckBox { Text = "Use HTTPS", AutoSize = true };
         readonly CheckBox _autoFind = new CheckBox { Text = "If that fails, try HTTP or HTTPS and this PC's other addresses", AutoSize = true };
+        readonly CheckBox _readOnStart = new CheckBox { Text = "Read these from qBittorrent every time this program starts", AutoSize = true };
         readonly Button _readQbt = new Button { Text = "Read from qBittorrent", AutoSize = true };
         readonly CheckBox _ignoreCert = new CheckBox { Text = "Accept a self-signed certificate", AutoSize = true };
         readonly TextBox _apiKey = new TextBox { Width = 260, UseSystemPasswordChar = true };
@@ -64,6 +65,7 @@ namespace PiaPortTray
 
             add(null, _readQbt, null);
             add(null, note("Fills in the Web UI port, HTTP or HTTPS, address, API key and program location from qBittorrent's own settings on this PC."), null);
+            add(null, _readOnStart, null);
             add("qBittorrent address", _host, null);
             add(null, note("Leave as \"auto\" to use the PIA adapter's own address, as the old script did. Or type an address such as 127.0.0.1."), null);
             add("Web UI port", _port, null);
@@ -104,6 +106,7 @@ namespace PiaPortTray
             _restartDht.Checked = s.RestartOnNoDht;
             _notify.Checked = s.NotifyOnChange;
             _autoFind.Checked = s.AutoFind;
+            _readOnStart.Checked = s.ReadQbtOnStart;
             _readQbt.Click += (a, b) => ReadFromQbt();
             _autostart.Checked = autostartOn;
 
@@ -137,7 +140,8 @@ namespace PiaPortTray
                 CheckSeconds = (int)_interval.Value,
                 RestartOnNoDht = _restartDht.Checked,
                 NotifyOnChange = _notify.Checked,
-                AutoFind = _autoFind.Checked
+                AutoFind = _autoFind.Checked,
+                ReadQbtOnStart = _readOnStart.Checked
             };
         }
 

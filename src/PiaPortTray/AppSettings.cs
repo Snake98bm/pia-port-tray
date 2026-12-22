@@ -22,6 +22,7 @@ namespace PiaPortTray
         public bool RestartOnNoDht = true;
         public bool NotifyOnChange = true;
         public bool AutoFind = true;
+        public bool ReadQbtOnStart = true;
 
         public static string Folder
         {
@@ -66,6 +67,7 @@ namespace PiaPortTray
                 s.RestartOnNoDht = MiniJson.GetBool(d, "restartOnNoDht") ?? s.RestartOnNoDht;
                 s.NotifyOnChange = MiniJson.GetBool(d, "notifyOnChange") ?? s.NotifyOnChange;
                 s.AutoFind = MiniJson.GetBool(d, "autoFind") ?? s.AutoFind;
+                s.ReadQbtOnStart = MiniJson.GetBool(d, "readQbtOnStart") ?? s.ReadQbtOnStart;
                 s.ApiKey = Unprotect(MiniJson.GetString(d, "apiKeyProtected"));
             }
             catch (Exception ex)
@@ -73,6 +75,26 @@ namespace PiaPortTray
                 Log.Write("Could not read settings: " + ex.Message);
             }
             return s;
+        }
+
+        /// <summary>Takes the Web UI port, HTTP or HTTPS, address, API key and program location from qBittorrent's own
+        /// settings on this PC. Returns the names of what changed (never the key itself). Values qBittorrent does not
+        /// state are left as they are.</summary>
+        public List<string> ApplyFromQbt()
+        {
+            var changed = new List<string>();
+            QbtIni ini = QbtIniFile.Read();
+            if (ini != null)
+            {
+                if (ini.Port.HasValue && ini.Port.Value != Port) { changed.Add("Web UI port " + Port + " to " + ini.Port.Value); Port = ini.Port.Value; }
+                if (ini.Https.HasValue && ini.Https.Value != UseHttps) { changed.Add(ini.Https.Value ? "HTTP to HTTPS" : "HTTPS to HTTP"); UseHttps = ini.Https.Value; }
+                string bound = ini.SpecificAddress;
+                if (bound != null && !string.Equals(bound, Host, StringComparison.OrdinalIgnoreCase)) { changed.Add("address " + Host + " to " + bound); Host = bound; }
+                if (ini.ApiKey != null && ini.ApiKey != ApiKey) { changed.Add("API key"); ApiKey = ini.ApiKey; }
+            }
+            string exe = WinQbtProcess.FindExe();
+            if (exe != null && !string.Equals(exe, QbtExePath, StringComparison.OrdinalIgnoreCase)) { changed.Add("program location to " + exe); QbtExePath = exe; }
+            return changed;
         }
 
         public void Save()
@@ -85,7 +107,7 @@ namespace PiaPortTray
                 { "apiKeyProtected", Protect(ApiKey) },
                 { "piactlPath", PiactlPath }, { "qbtExePath", QbtExePath },
                 { "checkSeconds", CheckSeconds }, { "restartOnNoDht", RestartOnNoDht },
-                { "notifyOnChange", NotifyOnChange }, { "autoFind", AutoFind }
+                { "notifyOnChange", NotifyOnChange }, { "autoFind", AutoFind }, { "readQbtOnStart", ReadQbtOnStart }
             };
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, MiniJson.Write(d));
