@@ -20,6 +20,7 @@ namespace PiaPortTray.Core
             var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string primary = o.BaseUrl(hosts[0], o.UseHttps);
             QbtException first = null;
+            string blocked = null;
 
             foreach (string url in new[] { tryFirstUrl, primary })
             {
@@ -36,6 +37,8 @@ namespace PiaPortTray.Core
                     if (a == ConnectionProbe.Answer.Refused || a == ConnectionProbe.Answer.NoConnection) continue;
                     bool https = a == ConnectionProbe.Answer.Http ? false : a == ConnectionProbe.Answer.NotHttp ? true : o.UseHttps;
                     string url = o.BaseUrl(host, https);
+                    // Never fall back to plain HTTP for an address that is not this PC: the key would travel unencrypted.
+                    if (!LocalAddress.KeyMayGoTo(url)) { blocked = url; continue; }
                     if (!tried.Add(url)) continue;
                     Connected c = Try(url, clientFor, ref first);
                     if (c != null)
@@ -45,6 +48,8 @@ namespace PiaPortTray.Core
                     }
                 }
             }
+            if (blocked != null)
+                throw new QbtException(first.Message + " It answers plain HTTP, but that is not used here: " + LocalAddress.Refusal(blocked), first.InnerException);
             throw new QbtException(first.Message + " " + ConnectionProbe.Explain(new Uri(primary)), first.InnerException);
         }
 

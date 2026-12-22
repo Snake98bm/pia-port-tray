@@ -32,6 +32,8 @@ namespace PiaPortTray.Core
         public QbtClient(string baseUrl, string apiKey, bool ignoreCertificateErrors, int timeoutSeconds = 15)
         {
             if (string.IsNullOrWhiteSpace(apiKey)) throw new QbtException("No API key is set. Open Settings and paste the key from qBittorrent (Options > WebUI > API Key).");
+            // Last line of defence: whatever asked for this client, the key never leaves this PC unencrypted.
+            if (!LocalAddress.KeyMayGoTo(baseUrl)) throw new QbtException(LocalAddress.Refusal(baseUrl));
             _base = baseUrl.TrimEnd('/') + "/api/v2/";
             var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false };
             if (ignoreCertificateErrors)

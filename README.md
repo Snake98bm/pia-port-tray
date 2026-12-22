@@ -29,6 +29,10 @@ With "Read these from qBittorrent every time this program starts" ticked (the
 default), the same values are read again at each start, and what changed is
 written to the log.
 
+The API key is only ever sent over plain HTTP to this PC's own addresses. For
+any other address HTTPS is required, and the automatic fallback never switches
+such an address to HTTP.
+
 The tray icon is green when all is well, amber when PIA is not connected or has
 no port, and red when qBittorrent cannot be reached or refuses the key.
 

@@ -417,6 +417,34 @@ namespace PiaPortTray.Tests
         }
 
         [Fact]
+        public void Api_key_never_goes_over_plain_http_to_another_computer()
+        {
+            Assert.True(LocalAddress.KeyMayGoTo("http://127.0.0.1:802"));
+            Assert.True(LocalAddress.KeyMayGoTo("http://localhost:802"));
+            Assert.True(LocalAddress.KeyMayGoTo("http://[::1]:802"));
+            Assert.True(LocalAddress.KeyMayGoTo("https://192.0.2.10:802"));
+            Assert.True(LocalAddress.KeyMayGoTo("https://nas.example:802"));
+            Assert.False(LocalAddress.KeyMayGoTo("http://192.0.2.10:802"));
+            Assert.False(LocalAddress.KeyMayGoTo("http://nas.example:802"));
+            Assert.False(LocalAddress.KeyMayGoTo("ftp://127.0.0.1"));
+            Assert.False(LocalAddress.KeyMayGoTo("not a url"));
+
+            // one of this PC's own adapter addresses counts as this PC
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                foreach (var a in nic.GetIPProperties().UnicastAddresses)
+                    if (a.Address.AddressFamily == AddressFamily.InterNetwork)
+                        Assert.True(LocalAddress.IsThisPc(a.Address.ToString()));
+
+            // set by hand to HTTP on another computer: refused at once, nothing is sent
+            _vpn = null;
+            CheckResult r = Make(o => { o.Host = "192.0.2.10"; o.UseHttps = false; }).RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Contains("not sent over plain HTTP", r.Summary);
+            Assert.Empty(_qbt.Requests);
+            Assert.Throws<QbtException>(() => new QbtClient("http://192.0.2.10:802", FakeQbt.Key, true));
+        }
+
+        [Fact]
         public void Ipv6_host_gets_brackets()
         {
             Assert.Equal("https://[fe80::1]:802", new SyncOptions().BaseUrl("fe80::1"));
