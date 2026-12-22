@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using PiaPortTray.Core;
+using Xunit;
+
+namespace PiaPortTray.Tests
+{
+    /// <summary>A stand-in for qBittorrent's Web API that checks the API key the way qBittorrent 5.2+ does.</summary>
+    sealed class FakeQbt : IDisposable
+    {
+        public const string Key = "qbt_ABCDEFGHIJKLMNOPQRSTUVWXYZ12";
+        public int ListenPort = 1111;
+        public int DhtNodes = 250;
+        public bool Dht = true;
+        public bool IgnoreSetPort;
+        public int ShutdownCalls;
+        public readonly List<string> Requests = new List<string>();
+        public readonly List<string> CookieHeaders = new List<string>();
+        public readonly string Url;
+        readonly HttpListener _l = new HttpListener();
+
+        public FakeQbt()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            Url = "http://127.0.0.1:" + port;
+            _l.Prefixes.Add(Url + "/");
+            _l.Start();
+            new Thread(Loop) { IsBackground = true }.Start();
+        }
+
+        void Loop()
+        {
+            while (_l.IsListening)
+            {
+                HttpListenerContext c;
+                try { c = _l.GetContext(); } catch { return; }
+                string path = c.Request.Url.AbsolutePath;
+                string body = new StreamReader(c.Request.InputStream).ReadToEnd();
+                lock (Requests) { Requests.Add(c.Request.HttpMethod + " " + path); CookieHeaders.Add(c.Request.Headers["Cookie"]); }
+                string reply = "";
+                int status = 200;
+                if (c.Request.Headers["Authorization"] != "Bearer " + Key) status = 403;
+                else if (path == "/api/v2/app/preferences") reply = "{\"dht\":" + (Dht ? "true" : "false") + ",\"listen_port\":" + ListenPort + ",\"save_path\":\"C:\\\\Downloads \\u00e9\",\"scan_dirs\":{\"a\":[1,2.5,null]}}";
+                else if (path == "/api/v2/transfer/info") reply = "{\"connection_status\":\"connected\",\"dht_nodes\":" + DhtNodes + ",\"dl_info_speed\":0}";
+                else if (path == "/api/v2/app/setPreferences" && c.Request.HttpMethod == "POST")
+                {
+                    string json = Uri.UnescapeDataString(body.Substring("json=".Length));
+                    if (!IgnoreSetPort) ListenPort = (int)MiniJson.GetLong(MiniJson.ParseObject(json), "listen_port").Value;
+                }
+                else if (path == "/api/v2/app/shutdown" && c.Request.HttpMethod == "POST") ShutdownCalls++;
+                else status = 404;
+                byte[] bytes = Encoding.UTF8.GetBytes(reply);
+                c.Response.StatusCode = status;
+                c.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                c.Response.Close();
+            }
+        }
+
+        public void Dispose() { _l.Stop(); }
+    }
+
+    sealed class FakePia : IPortSource
+    {
+        public PortReading Reading = new PortReading { Port = 43210 };
+        public Exception Throw;
+        public PortReading GetForwardedPort() { if (Throw != null) throw Throw; return Reading; }
+    }
+
+    sealed class FakeProc : IQbtProcess
+    {
+        public bool Running = true;
+        public TimeSpan? Up = TimeSpan.FromHours(1);
+        public int Restarts;
+        public bool IsRunning() { return Running; }
+        public TimeSpan? Uptime() { return Up; }
+        public void Restart(IQbtClient client) { Restarts++; if (client != null) client.Shutdown(); }
+    }
+
+    public class SyncTests : IDisposable
+    {
+        readonly FakeQbt _qbt = new FakeQbt();
+        readonly FakePia _pia = new FakePia();
+        readonly FakeProc _proc = new FakeProc();
+        readonly List<string> _log = new List<string>();
+        string _vpn = "127.0.0.1";
+
+        PortSync Make(Action<SyncOptions> change = null, string key = FakeQbt.Key)
+        {
+            var uri = new Uri(_qbt.Url);
+            var o = new SyncOptions { Host = "auto", Port = uri.Port, UseHttps = false, ApiKey = key };
+            if (change != null) change(o);
+            return new PortSync(o, _pia, () => _vpn, url => new QbtClient(url, o.ApiKey, o.IgnoreCertificateErrors, 5), _proc, _log.Add);
+        }
+
+        public void Dispose() { _qbt.Dispose(); }
+
+        [Fact]
+        public void Changes_port_when_it_differs_and_sends_no_login_or_cookie()
+        {
+            CheckResult r = Make().RunOnce();
+            Assert.Equal(Level.Ok, r.Level);
+            Assert.True(r.PortChanged);
+            Assert.Equal(43210, _qbt.ListenPort);
+            Assert.Equal(43210, r.QbtPort);
+            Assert.Equal(250, r.DhtNodes);
+            Assert.DoesNotContain(_qbt.Requests, q => q.Contains("auth/"));
+            Assert.All(_qbt.CookieHeaders, c => Assert.Null(c));
+        }
+
+        [Fact]
+        public void Leaves_port_alone_when_it_already_matches()
+        {
+            _qbt.ListenPort = 43210;
+            CheckResult r = Make().RunOnce();
+            Assert.Equal(Level.Ok, r.Level);
+            Assert.False(r.PortChanged);
+            Assert.DoesNotContain(_qbt.Requests, q => q.Contains("setPreferences"));
+        }
+
+        [Fact]
+        public void Wrong_api_key_is_reported_and_nothing_restarts()
+        {
+            CheckResult r = Make(null, "qbt_wrong").RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Contains("refused the API key", r.Summary);
+            Assert.Equal(1111, _qbt.ListenPort);
+            Assert.Equal(0, _proc.Restarts);
+        }
+
+        [Fact]
+        public void Missing_api_key_says_so_even_if_qbittorrent_is_not_running()
+        {
+            _proc.Running = false;
+            CheckResult r = Make(null, "").RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Contains("No API key", r.Summary);
+        }
+
+        [Fact]
+        public void No_vpn_address_means_nothing_is_touched()
+        {
+            _vpn = null;
+            CheckResult r = Make().RunOnce();
+            Assert.Equal(Level.Warn, r.Level);
+            Assert.Contains("not connected", r.Summary);
+            Assert.Empty(_qbt.Requests);
+        }
+
+        [Fact]
+        public void Fixed_host_is_used_without_a_vpn_address()
+        {
+            _vpn = null;
+            CheckResult r = Make(o => o.Host = "127.0.0.1").RunOnce();
+            Assert.Equal(Level.Ok, r.Level);
+            Assert.Equal(43210, _qbt.ListenPort);
+        }
+
+        [Fact]
+        public void Pia_without_a_port_changes_nothing()
+        {
+            _pia.Reading = PiaCtl.ParseOutput("Inactive\r\n");
+            CheckResult r = Make().RunOnce();
+            Assert.Equal(Level.Warn, r.Level);
+            Assert.Contains("Inactive", r.Summary);
+            Assert.Empty(_qbt.Requests);
+        }
+
+        [Fact]
+        public void Piactl_failure_is_an_error_not_a_crash()
+        {
+            _pia.Throw = new FileNotFoundException("The system cannot find the file specified");
+            CheckResult r = Make().RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Contains("piactl", r.Summary);
+        }
+
+        [Fact]
+        public void Zero_dht_restarts_after_the_port_is_set()
+        {
+            _qbt.DhtNodes = 0;
+            CheckResult r = Make().RunOnce();
+            Assert.True(r.Restarted);
+            Assert.Equal(1, _proc.Restarts);
+            Assert.Equal(1, _qbt.ShutdownCalls);
+            Assert.Equal(43210, _qbt.ListenPort);
+        }
+
+        [Fact]
+        public void Zero_dht_does_not_restart_when_dht_is_switched_off_in_qbittorrent()
+        {
+            _qbt.DhtNodes = 0; _qbt.Dht = false;
+            CheckResult r = Make().RunOnce();
+            Assert.False(r.Restarted);
+            Assert.Equal(Level.Ok, r.Level);
+            Assert.Equal(0, _proc.Restarts);
+        }
+
+        [Fact]
+        public void Zero_dht_does_not_restart_when_the_option_is_off()
+        {
+            _qbt.DhtNodes = 0;
+            CheckResult r = Make(o => o.RestartOnNoDht = false).RunOnce();
+            Assert.Equal(0, _proc.Restarts);
+            Assert.Equal(Level.Ok, r.Level);
+        }
+
+        [Fact]
+        public void Zero_dht_waits_while_qbittorrent_has_just_started()
+        {
+            _qbt.DhtNodes = 0; _proc.Up = TimeSpan.FromSeconds(20);
+            PortSync s = Make();
+            Assert.False(s.RunOnce().Restarted);
+            _proc.Up = TimeSpan.FromMinutes(6);
+            Assert.True(s.RunOnce().Restarted);
+            Assert.Equal(1, _proc.Restarts);
+        }
+
+        [Fact]
+        public void Restart_threshold_counts_checks_in_a_row()
+        {
+            _qbt.DhtNodes = 0;
+            PortSync s = Make(o => o.DhtZeroChecksBeforeRestart = 2);
+            Assert.False(s.RunOnce().Restarted);
+            _qbt.DhtNodes = 9;
+            Assert.False(s.RunOnce().Restarted);
+            _qbt.DhtNodes = 0;
+            Assert.False(s.RunOnce().Restarted);
+            Assert.True(s.RunOnce().Restarted);
+        }
+
+        [Fact]
+        public void Port_that_does_not_stick_is_an_error()
+        {
+            _qbt.IgnoreSetPort = true;
+            CheckResult r = Make().RunOnce();
+            Assert.Equal(Level.Error, r.Level);
+            Assert.Contains("did not take port", r.Summary);
+        }
+
+        [Fact]
+        public void Unreachable_qbittorrent_says_not_running_when_the_process_is_gone()
+        {
+            _qbt.Dispose();
+            _proc.Running = false;
+            Assert.Equal("qBittorrent is not running.", Make().RunOnce().Summary);
+            _proc.Running = true;
+            Assert.Contains("Could not reach qBittorrent", Make().RunOnce().Summary);
+        }
+
+        [Theory]
+        [InlineData("43210\r\n", 43210, null)]
+        [InlineData("Inactive", null, "Inactive")]
+        [InlineData("Attempting\n", null, "Attempting")]
+        [InlineData("", null, "no answer")]
+        [InlineData("0", null, "0")]
+        [InlineData("70000", null, "70000")]
+        [InlineData("-5", null, "-5")]
+        public void Piactl_output_is_read_strictly(string output, int? port, string state)
+        {
+            PortReading r = PiaCtl.ParseOutput(output);
+            Assert.Equal(port, r.Port);
+            Assert.Equal(state, r.State);
+        }
+
+        [Fact]
+        public void Json_round_trip_and_bad_input()
+        {
+            var d = MiniJson.ParseObject(" {\"a\":1,\"b\":[true,false,null,-2.5e1],\"c\":{\"d\":\"x\\\"y\\u0041\\n\"},\"e\":\"\"} ");
+            Assert.Equal(1, MiniJson.GetLong(d, "a"));
+            Assert.Equal("x\"yA\n", ((Dictionary<string, object>)d["c"])["d"]);
+            Assert.Equal(-25.0, ((List<object>)d["b"])[3]);
+            var back = MiniJson.ParseObject(MiniJson.Write(new Dictionary<string, object> { { "k", "a\\b\"c\n" }, { "n", 802 }, { "t", true } }));
+            Assert.Equal("a\\b\"c\n", back["k"]);
+            Assert.Equal(802, MiniJson.GetLong(back, "n"));
+            Assert.Equal(true, MiniJson.GetBool(back, "t"));
+            Assert.Throws<FormatException>(() => MiniJson.Parse("{\"a\":1"));
+            Assert.Throws<FormatException>(() => MiniJson.Parse("{\"a\":1} x"));
+            Assert.Throws<FormatException>(() => MiniJson.Parse("<html>"));
+        }
+
+        [Fact]
+        public void Ipv6_host_gets_brackets()
+        {
+            Assert.Equal("https://[fe80::1]:802", new SyncOptions().BaseUrl("fe80::1"));
+            Assert.Equal("https://10.5.6.7:802", new SyncOptions().BaseUrl("10.5.6.7"));
+        }
+    }
+}

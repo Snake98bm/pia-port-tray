@@ -1,0 +1,44 @@
+# PIA Port Tray
+
+A small Windows tray program that keeps qBittorrent's listening port set to the
+port Private Internet Access (PIA) forwards. It replaces the PowerShell console
+script "PIA Port Forwarding Bittorrent 5.1".
+
+It signs in to qBittorrent with an **API key** (qBittorrent 5.2 or newer), so no
+user name or password is stored anywhere.
+
+## What it does
+
+Every 5 minutes (and 15 seconds after the network changes, for example when the
+VPN reconnects):
+
+1. Finds the PIA adapter's address (WireGuard or OpenVPN adapter).
+2. Asks PIA for the forwarded port: `piactl get portforward`.
+3. Reads qBittorrent's listening port and changes it when it differs.
+4. Reads the DHT node count. When it is 0, qBittorrent is asked to close
+   (so it saves its state), then started again. This is skipped when DHT is
+   switched off in qBittorrent and for the first 3 minutes after it starts.
+
+The tray icon is green when all is well, amber when PIA is not connected or has
+no port, and red when qBittorrent cannot be reached or refuses the key.
+
+## Set up
+
+1. In qBittorrent: Options > WebUI > API Key > Generate, then copy the key
+   (it starts with `qbt_`).
+2. Put `PiaPortTray.exe` in a folder that will stay, and run it.
+3. The Settings window opens the first time. Paste the key, check the Web UI
+   port, press Test, then Save.
+4. Tick "Start when I sign in to Windows" (also in the tray menu).
+
+Settings and the log are in `%AppData%\PiaPortTray`. The API key is saved
+encrypted for your Windows account.
+
+## Build
+
+    dotnet build src/PiaPortTray -c Release
+    dotnet test tests/PiaPortTray.Tests
+
+The program targets .NET Framework 4.8, which is part of Windows 10 and 11, so
+the single exe needs nothing installed. It builds on Linux or Windows with the
+.NET SDK.

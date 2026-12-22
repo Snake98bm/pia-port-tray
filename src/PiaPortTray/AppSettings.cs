@@ -1,0 +1,98 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using PiaPortTray.Core;
+
+namespace PiaPortTray
+{
+    /// <summary>Settings saved in %AppData%\PiaPortTray\settings.json.
+    /// The API key is encrypted by Windows for this user account (DPAPI), never saved as plain text.</summary>
+    public sealed class AppSettings
+    {
+        public string Host = "auto";
+        public int Port = 802;
+        public bool UseHttps = true;
+        public bool IgnoreCertificateErrors = true;
+        public string ApiKey = "";
+        public string PiactlPath = PiaCtl.DefaultPath;
+        public string QbtExePath = "";
+        public int CheckSeconds = 300;
+        public bool RestartOnNoDht = true;
+        public bool NotifyOnChange = true;
+
+        public static string Folder
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PiaPortTray"); }
+        }
+        public static string FilePath { get { return Path.Combine(Folder, "settings.json"); } }
+
+        public SyncOptions ToSyncOptions()
+        {
+            return new SyncOptions
+            {
+                Host = Host, Port = Port, UseHttps = UseHttps, IgnoreCertificateErrors = IgnoreCertificateErrors,
+                ApiKey = ApiKey, RestartOnNoDht = RestartOnNoDht
+            };
+        }
+
+        public static AppSettings Load()
+        {
+            var s = new AppSettings();
+            try
+            {
+                if (!File.Exists(FilePath)) return s;
+                Dictionary<string, object> d = MiniJson.ParseObject(File.ReadAllText(FilePath));
+                s.Host = MiniJson.GetString(d, "host") ?? s.Host;
+                s.Port = Clamp((int)(MiniJson.GetLong(d, "port") ?? s.Port), 1, 65535);
+                s.UseHttps = MiniJson.GetBool(d, "useHttps") ?? s.UseHttps;
+                s.IgnoreCertificateErrors = MiniJson.GetBool(d, "ignoreCertificateErrors") ?? s.IgnoreCertificateErrors;
+                s.PiactlPath = MiniJson.GetString(d, "piactlPath") ?? s.PiactlPath;
+                s.QbtExePath = MiniJson.GetString(d, "qbtExePath") ?? s.QbtExePath;
+                s.CheckSeconds = Clamp((int)(MiniJson.GetLong(d, "checkSeconds") ?? s.CheckSeconds), 30, 86400);
+                s.RestartOnNoDht = MiniJson.GetBool(d, "restartOnNoDht") ?? s.RestartOnNoDht;
+                s.NotifyOnChange = MiniJson.GetBool(d, "notifyOnChange") ?? s.NotifyOnChange;
+                s.ApiKey = Unprotect(MiniJson.GetString(d, "apiKeyProtected"));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Could not read settings: " + ex.Message);
+            }
+            return s;
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(Folder);
+            var d = new Dictionary<string, object>
+            {
+                { "host", Host }, { "port", Port }, { "useHttps", UseHttps },
+                { "ignoreCertificateErrors", IgnoreCertificateErrors },
+                { "apiKeyProtected", Protect(ApiKey) },
+                { "piactlPath", PiactlPath }, { "qbtExePath", QbtExePath },
+                { "checkSeconds", CheckSeconds }, { "restartOnNoDht", RestartOnNoDht },
+                { "notifyOnChange", NotifyOnChange }
+            };
+            string tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, MiniJson.Write(d));
+            if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
+            else File.Move(tmp, FilePath);
+        }
+
+        static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+        static string Protect(string plain)
+        {
+            if (string.IsNullOrEmpty(plain)) return "";
+            return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), null, DataProtectionScope.CurrentUser));
+        }
+
+        static string Unprotect(string stored)
+        {
+            if (string.IsNullOrEmpty(stored)) return "";
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored), null, DataProtectionScope.CurrentUser)); }
+            catch { return ""; } // saved by another user or PC: the key has to be pasted again
+        }
+    }
+}
