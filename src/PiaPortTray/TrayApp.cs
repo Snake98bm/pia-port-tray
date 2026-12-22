@@ -81,6 +81,7 @@ namespace PiaPortTray
             menu.Items.Add(_miUpdate);
             _miAutoUpdate = new ToolStripMenuItem("Update automatically", null, (s, e) => ToggleAutoUpdate());
             menu.Items.Add(_miAutoUpdate);
+            menu.Items.Add(new ToolStripMenuItem("Open GitHub page", null, (s, e) => OpenPage(UpdateCheck.RepoPage)));
             _miAutostart = new ToolStripMenuItem("Start when I sign in to Windows", null, (s, e) => ToggleAutostart());
             menu.Items.Add(_miAutostart);
             menu.Items.Add(new ToolStripSeparator());
