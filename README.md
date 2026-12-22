@@ -1,8 +1,7 @@
 # PIA Port Tray
 
 A small Windows tray program that keeps qBittorrent's listening port set to the
-port Private Internet Access (PIA) forwards. It replaces the PowerShell console
-script "PIA Port Forwarding Bittorrent 5.1".
+port Private Internet Access (PIA) forwards.
 
 It signs in to qBittorrent with an **API key** (qBittorrent 5.2 or newer), so no
 user name or password is stored anywhere.

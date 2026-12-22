@@ -67,7 +67,7 @@ namespace PiaPortTray
             add(null, note("Fills in the Web UI port, HTTP or HTTPS, address, API key and program location from qBittorrent's own settings on this PC."), null);
             add(null, _readOnStart, null);
             add("qBittorrent address", _host, null);
-            add(null, note("Leave as \"auto\" to use the PIA adapter's own address, as the old script did. Or type an address such as 127.0.0.1."), null);
+            add(null, note("Leave as \"auto\" to use the PIA adapter's own address. Or type an address such as 127.0.0.1."), null);
             add("Web UI port", _port, null);
             add(null, _https, null);
             add(null, _ignoreCert, null);

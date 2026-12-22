@@ -7,7 +7,7 @@ namespace PiaPortTray
     public static class VpnAdapter
     {
         /// <summary>The IPv4 address of PIA's adapter when it is up (WireGuard "wgpia0" or the OpenVPN adapter), else null.
-        /// Same match as the old script: description starts with "WireGuard" or contains "Private Internet".</summary>
+        /// Matched by its description: it starts with "WireGuard" or contains "Private Internet".</summary>
         public static string FindAddress()
         {
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
