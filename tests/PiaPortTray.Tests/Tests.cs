@@ -184,14 +184,76 @@ namespace PiaPortTray.Tests
         }
 
         [Fact]
-        public void Zero_dht_restarts_after_the_port_is_set()
+        public void Zero_dht_restarts_qbittorrent()
         {
-            _qbt.DhtNodes = 0;
+            _qbt.DhtNodes = 0; _qbt.ListenPort = 43210;
             CheckResult r = Make().RunOnce();
             Assert.True(r.Restarted);
             Assert.Equal(1, _proc.Restarts);
             Assert.Equal(1, _qbt.ShutdownCalls);
             Assert.Equal(43210, _qbt.ListenPort);
+        }
+
+        [Fact]
+        public void Zero_dht_that_restarts_do_not_fix_stops_after_two_and_waits_an_hour()
+        {
+            _qbt.DhtNodes = 0; _qbt.ListenPort = 43210;
+            PortSync s = Make();
+            DateTime clock = new DateTime(2026, 12, 23, 8, 0, 0);
+            s.Now = () => clock;
+            Assert.True(s.RunOnce().Restarted);
+            clock = clock.AddMinutes(5);
+            Assert.True(s.RunOnce().Restarted);
+            for (int i = 0; i < 11; i++)
+            {
+                clock = clock.AddMinutes(5);
+                CheckResult r = s.RunOnce();
+                Assert.False(r.Restarted);
+                Assert.Equal(Level.Warn, r.Level);
+                Assert.Contains("left alone until", r.Summary);
+            }
+            Assert.Equal(2, _proc.Restarts);
+            // an hour after the pause began it tries again, two more at most
+            clock = clock.AddMinutes(10);
+            Assert.True(s.RunOnce().Restarted);
+            clock = clock.AddMinutes(5);
+            Assert.True(s.RunOnce().Restarted);
+            clock = clock.AddMinutes(5);
+            Assert.False(s.RunOnce().Restarted);
+            Assert.Equal(4, _proc.Restarts);
+        }
+
+        [Fact]
+        public void Dht_coming_back_clears_the_restart_count_and_the_pause()
+        {
+            _qbt.DhtNodes = 0; _qbt.ListenPort = 43210;
+            PortSync s = Make();
+            DateTime clock = new DateTime(2026, 12, 23, 8, 0, 0);
+            s.Now = () => clock;
+            Assert.True(s.RunOnce().Restarted);
+            _qbt.DhtNodes = 50;
+            Assert.Equal(Level.Ok, s.RunOnce().Level);
+            _qbt.DhtNodes = 0;
+            Assert.True(s.RunOnce().Restarted);
+            Assert.True(s.RunOnce().Restarted);
+            Assert.False(s.RunOnce().Restarted);   // paused now
+            _qbt.DhtNodes = 7;
+            Assert.Equal(Level.Ok, s.RunOnce().Level);
+            _qbt.DhtNodes = 0;
+            Assert.True(s.RunOnce().Restarted);    // the pause ended with DHT coming back
+            Assert.Equal(4, _proc.Restarts);
+        }
+
+        [Fact]
+        public void Zero_dht_is_not_judged_in_the_check_that_changed_the_port()
+        {
+            _qbt.DhtNodes = 0;                      // port differs, so this check changes it
+            PortSync s = Make();
+            CheckResult r = s.RunOnce();
+            Assert.True(r.PortChanged);
+            Assert.False(r.Restarted);
+            Assert.Equal(0, _proc.Restarts);
+            Assert.True(s.RunOnce().Restarted);     // still 0 at the next check: now it counts
         }
 
         [Fact]
@@ -216,7 +278,7 @@ namespace PiaPortTray.Tests
         [Fact]
         public void Zero_dht_waits_while_qbittorrent_has_just_started()
         {
-            _qbt.DhtNodes = 0; _proc.Up = TimeSpan.FromSeconds(20);
+            _qbt.DhtNodes = 0; _qbt.ListenPort = 43210; _proc.Up = TimeSpan.FromSeconds(20);
             PortSync s = Make();
             Assert.False(s.RunOnce().Restarted);
             _proc.Up = TimeSpan.FromMinutes(6);
@@ -227,7 +289,7 @@ namespace PiaPortTray.Tests
         [Fact]
         public void Restart_threshold_counts_checks_in_a_row()
         {
-            _qbt.DhtNodes = 0;
+            _qbt.DhtNodes = 0; _qbt.ListenPort = 43210;
             PortSync s = Make(o => o.DhtZeroChecksBeforeRestart = 2);
             Assert.False(s.RunOnce().Restarted);
             _qbt.DhtNodes = 9;

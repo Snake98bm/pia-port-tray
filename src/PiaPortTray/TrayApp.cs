@@ -22,6 +22,7 @@ namespace PiaPortTray
         long _nextCheckTicks;
         bool _busy;
         bool _exiting;
+        bool _saved;               // settings have been saved at least once; until then nothing is changed anywhere
         readonly ToolStripMenuItem _miUpdate;
         readonly ToolStripMenuItem _miAutoUpdate;
         long _nextUpdateCheckTicks = DateTime.UtcNow.AddSeconds(45).Ticks;
@@ -47,6 +48,7 @@ namespace PiaPortTray
 
             _settings = AppSettings.Load();
             bool firstRun = !System.IO.File.Exists(AppSettings.FilePath);
+            _saved = !firstRun;
             if (_settings.ReadQbtOnStart && !firstRun)
             {
                 try
@@ -108,10 +110,11 @@ namespace PiaPortTray
             _timer.Tick += (s, e) => OnTick();
             _timer.Start();
 
-            if (string.IsNullOrWhiteSpace(_settings.ApiKey) || !System.IO.File.Exists(AppSettings.FilePath))
+            if (!Ready)
             {
-                // First run (or no key): show Settings. A key found in qBittorrent's own settings is already filled in.
-                SetStatus(Level.Warn, string.IsNullOrWhiteSpace(_settings.ApiKey) ? "No API key yet. Open Settings." : "First run. Check the settings and press Save.");
+                // First run (or no key): show Settings. A key found in qBittorrent's own settings is already filled in,
+                // but no check runs, and so nothing in qBittorrent is touched, until Save has been pressed once.
+                SetStatus(Level.Warn, _saved ? "No API key yet. Open Settings." : "Not set up yet. Open Settings and press Save.");
                 var first = new System.Windows.Forms.Timer { Interval = 300 };
                 first.Tick += (s, e) => { first.Stop(); first.Dispose(); ShowSettings(); };
                 first.Start();
@@ -120,6 +123,9 @@ namespace PiaPortTray
         }
 
         // ---- checking ----------------------------------------------------
+
+        /// <summary>True when checks may run: there is an API key and the settings have been saved at least once.</summary>
+        bool Ready { get { return _saved && !string.IsNullOrWhiteSpace(_settings.ApiKey); } }
 
         void Rebuild()
         {
@@ -143,14 +149,14 @@ namespace PiaPortTray
         {
             if (!_exiting && _settings.CheckForUpdates && DateTime.UtcNow.Ticks >= _nextUpdateCheckTicks) CheckForUpdate(false);
             if (_busy || _exiting) return;
-            if (string.IsNullOrWhiteSpace(_settings.ApiKey)) return;
+            if (!Ready) return;
             if (DateTime.UtcNow.Ticks >= Interlocked.Read(ref _nextCheckTicks)) RunCheck();
         }
 
         async void RunCheck()
         {
             if (_busy || _exiting) return;
-            if (string.IsNullOrWhiteSpace(_settings.ApiKey)) { ShowSettings(); return; }
+            if (!Ready) { ShowSettings(); return; }
             _busy = true;
             _miCheck.Enabled = false;
             ScheduleIn(_settings.CheckSeconds);
@@ -209,7 +215,7 @@ namespace PiaPortTray
         {
             _miAutostart.Checked = Autostart.IsEnabled();
             _miAutoUpdate.Checked = _settings.CheckForUpdates && _settings.AutoInstallUpdates;
-            if (string.IsNullOrWhiteSpace(_settings.ApiKey)) { _miNext.Text = "Next check: after an API key is set"; return; }
+            if (!Ready) { _miNext.Text = _saved ? "Next check: after an API key is set" : "Next check: after Save is pressed in Settings"; return; }
             var next = new DateTime(Interlocked.Read(ref _nextCheckTicks), DateTimeKind.Utc).ToLocalTime();
             _miNext.Text = _busy ? "Checking now" : "Next check: " + next.ToShortTimeString();
         }
@@ -374,6 +380,7 @@ namespace PiaPortTray
         async void ManualRestart()
         {
             if (_busy) return;
+            if (!_saved) { ShowSettings(); return; }
             if (MessageBox.Show("Close qBittorrent and start it again?", "PIA Port Tray", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             _busy = true;
             AppSettings s = _settings;
@@ -407,7 +414,7 @@ namespace PiaPortTray
                 _openSettings = null;
                 if (result != DialogResult.OK || _exiting) return;
                 _settings = f.Result;
-                try { _settings.Save(); }
+                try { _settings.Save(); _saved = true; }
                 catch (Exception ex) { MessageBox.Show("Could not save the settings: " + ex.Message, "PIA Port Tray"); }
                 try { Autostart.Set(f.StartWithWindows); }
                 catch (Exception ex) { MessageBox.Show("Could not change the sign-in setting: " + ex.Message, "PIA Port Tray"); }

@@ -37,6 +37,8 @@ namespace PiaPortTray.Core
         public bool RestartOnNoDht = true;
         public int DhtZeroChecksBeforeRestart = 1;
         public int DhtGraceSeconds = 180;     // no DHT restart this soon after qBittorrent started
+        public int DhtRestartsBeforePause = 2;  // restarts in a row that did not bring DHT back
+        public int DhtPauseMinutes = 60;      // then leave qBittorrent alone this long
         public bool AutoFind = true;          // when the address as set fails: try HTTP/HTTPS and the other local addresses
 
         public bool HostIsAuto { get { return string.IsNullOrWhiteSpace(Host) || Host.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase); } }
@@ -61,6 +63,11 @@ namespace PiaPortTray.Core
         readonly Action<string> _log;
         readonly Func<string> _boundAddress;
         int _dhtZeroInARow;
+        int _dhtRestartsInARow;
+        DateTime _dhtPausedUntil = DateTime.MinValue;
+
+        /// <summary>The clock, replaceable in tests.</summary>
+        public Func<DateTime> Now = () => DateTime.Now;
 
         /// <summary>The address that worked last time (may differ from the settings when it was found automatically).</summary>
         public string LastGoodUrl { get; private set; }
@@ -156,26 +163,51 @@ namespace PiaPortTray.Core
 
                 r.DhtNodes = MiniJson.GetLong(client.GetTransferInfo(), "dht_nodes");
                 bool dhtOn = MiniJson.GetBool(prefs, "dht") != false;
-                if (_o.RestartOnNoDht && dhtOn && r.DhtNodes != null && r.DhtNodes < 1)
+                // A check that just changed the port does not judge DHT: the count can dip while qBittorrent reopens its port.
+                if (_o.RestartOnNoDht && dhtOn && !r.PortChanged && r.DhtNodes != null && r.DhtNodes < 1)
                 {
+                    r.Level = Level.Warn;
+                    DateTime now = Now();
+                    if (now < _dhtPausedUntil)
+                    {
+                        r.Summary = "Port " + piaPort + ". DHT nodes: 0. " + _dhtRestartsInARow + " restarts did not help, so qBittorrent is left alone until "
+                                    + _dhtPausedUntil.ToShortTimeString() + ".";
+                        return;
+                    }
+                    if (_dhtPausedUntil != DateTime.MinValue) { _dhtPausedUntil = DateTime.MinValue; _dhtRestartsInARow = 0; } // the pause is over: start counting again
+
                     _dhtZeroInARow++;
                     TimeSpan? up = _proc.Uptime();
                     bool settled = up == null || up.Value.TotalSeconds >= _o.DhtGraceSeconds;
                     if (settled && _dhtZeroInARow >= Math.Max(1, _o.DhtZeroChecksBeforeRestart))
                     {
+                        if (_dhtRestartsInARow >= Math.Max(1, _o.DhtRestartsBeforePause))
+                        {
+                            // Restarting is not what fixes it (no internet behind the VPN, DHT blocked...). Stop for a while.
+                            _dhtPausedUntil = now.AddMinutes(Math.Max(1, _o.DhtPauseMinutes));
+                            _dhtZeroInARow = 0;
+                            r.Summary = "Port " + piaPort + ". DHT nodes: 0. " + _dhtRestartsInARow + " restarts did not help, so qBittorrent is left alone until "
+                                        + _dhtPausedUntil.ToShortTimeString() + ".";
+                            return;
+                        }
                         _log("DHT nodes: 0. Restarting qBittorrent.");
                         _proc.Restart(client);
                         _dhtZeroInARow = 0;
+                        _dhtRestartsInARow++;
                         r.Restarted = true;
-                        r.Level = Level.Warn;
                         r.Summary = "qBittorrent restarted because it had 0 DHT nodes. Port " + piaPort + ".";
                         return;
                     }
-                    r.Level = Level.Warn;
                     r.Summary = "Port " + piaPort + ". DHT nodes: 0" + (settled ? "." : " (qBittorrent just started, waiting).");
                     return;
                 }
-                _dhtZeroInARow = 0;
+                if (r.DhtNodes != null && r.DhtNodes >= 1)
+                {
+                    // DHT is alive: every counter starts from nothing again.
+                    _dhtZeroInARow = 0;
+                    _dhtRestartsInARow = 0;
+                    _dhtPausedUntil = DateTime.MinValue;
+                }
 
                 r.Level = Level.Ok;
                 r.Summary = (r.PortChanged ? "qBittorrent port updated to " : "Port ") + piaPort + (r.PortChanged ? "." : " is already set.")

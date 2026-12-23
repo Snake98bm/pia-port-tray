@@ -16,7 +16,12 @@ VPN reconnects):
 3. Reads qBittorrent's listening port and changes it when it differs.
 4. Reads the DHT node count. When it is 0, qBittorrent is asked to close
    (so it saves its state), then started again. This is skipped when DHT is
-   switched off in qBittorrent and for the first 3 minutes after it starts.
+   switched off in qBittorrent, for the first 3 minutes after it starts, and in
+   a check that just changed the port. When 2 restarts in a row do not bring
+   DHT back, qBittorrent is left alone for an hour before it tries again.
+
+On a first run nothing is checked or changed until Save has been pressed once
+in Settings.
 
 When qBittorrent does not answer at the address as set, the program looks at
 the port to see whether it speaks HTTP or HTTPS, and also tries the address the
