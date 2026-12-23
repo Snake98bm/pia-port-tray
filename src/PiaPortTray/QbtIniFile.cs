@@ -25,6 +25,19 @@ namespace PiaPortTray
             catch { return null; }
         }
 
+        /// <summary>The thumbprint of the certificate file qBittorrent's settings name, or null.</summary>
+        public static string ExpectedCertThumbprint()
+        {
+            try
+            {
+                QbtIni ini = Read();
+                if (ini == null || ini.CertPath == null || !File.Exists(ini.CertPath)) return null;
+                if (new FileInfo(ini.CertPath).Length > 1024 * 1024) return null;
+                return CertPolicy.ThumbprintOfPem(File.ReadAllText(ini.CertPath));
+            }
+            catch { return null; }
+        }
+
         public static string BoundAddress()
         {
             QbtIni ini = Read();

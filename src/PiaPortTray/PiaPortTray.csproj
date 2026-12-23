@@ -6,7 +6,7 @@
     <AssemblyName>PiaPortTray</AssemblyName>
     <RootNamespace>PiaPortTray</RootNamespace>
     <LangVersion>7.3</LangVersion>
-    <Version>1.0.12</Version>
+    <Version>1.0.13</Version>
     <Product>PIA Port Tray</Product>
     <Description>Keeps qBittorrent's listening port set to the port PIA forwards.</Description>
     <Prefer32Bit>false</Prefer32Bit>
@@ -25,5 +25,6 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Security" />
+    <Reference Include="System.Management" />
   </ItemGroup>
 </Project>

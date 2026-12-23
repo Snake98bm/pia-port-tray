@@ -30,11 +30,23 @@ namespace PiaPortTray
         readonly Label _testResult = new Label { AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(3, 8, 3, 8) };
         readonly Button _test = new Button { Text = "Test", AutoSize = true };
 
+        readonly AppSettings _opened;   // the settings as they were when the window opened
+        readonly bool _autostartAtOpen;
+        string _pinFromTest;            // the certificate the last successful Test accepted
+
         public AppSettings Result { get; private set; }
         public bool StartWithWindows { get { return _autostart.Checked; } }
+        /// <summary>True when the sign-in tick was changed in this window (by hand or from the tray menu).</summary>
+        public bool StartWithWindowsChanged { get { return _autostart.Checked != _autostartAtOpen; } }
+
+        /// <summary>The tray menu changed these while the window is open: show it here too, so Save does not undo it.</summary>
+        public void ShowUpdateChoice(bool check, bool install) { _updates.Checked = check; _autoInstall.Checked = install; }
+        public void ShowAutostart(bool on) { _autostart.Checked = on; }
 
         public SettingsForm(AppSettings s, bool autostartOn)
         {
+            _opened = s;
+            _autostartAtOpen = autostartOn;
             Text = "PIA Port Tray settings";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -136,8 +148,12 @@ namespace PiaPortTray
 
         AppSettings Read()
         {
+            string host = _host.Text.Trim().Length == 0 ? "auto" : _host.Text.Trim();
+            // The remembered certificate belongs to one address and port. A successful Test sets a new one.
+            bool sameServer = string.Equals(host, _opened.Host, StringComparison.OrdinalIgnoreCase) && (int)_port.Value == _opened.Port;
             return new AppSettings
             {
+                CertPin = _pinFromTest ?? (sameServer ? _opened.CertPin : ""),
                 Host = _host.Text.Trim().Length == 0 ? "auto" : _host.Text.Trim(),
                 Port = (int)_port.Value,
                 UseHttps = _https.Checked,
@@ -187,8 +203,11 @@ namespace PiaPortTray
             bool good;
             try
             {
-                Tuple<bool, string, bool?> r = await Task.Run(() => Probe(s));
+                // Test is the user looking for themselves: whatever certificate answers now is taken, and Save remembers it.
+                var cert = new CertPolicy { AcceptSelfSigned = s.IgnoreCertificateErrors };
+                Tuple<bool, string, bool?> r = await Task.Run(() => Probe(s, cert));
                 good = r.Item1; text = r.Item2;
+                if (good && cert.Accepted != null) _pinFromTest = cert.Accepted;
                 if (r.Item3.HasValue && !IsDisposed) _https.Checked = r.Item3.Value;
             }
             catch (Exception ex) { good = false; text = ex.Message; }
@@ -200,7 +219,7 @@ namespace PiaPortTray
 
         /// <summary>Reads everything a check reads but changes nothing in qBittorrent.
         /// The third value is set when the working connection is HTTP while HTTPS was ticked, or the other way round.</summary>
-        static Tuple<bool, string, bool?> Probe(AppSettings s)
+        static Tuple<bool, string, bool?> Probe(AppSettings s, CertPolicy cert)
         {
             SyncOptions o = s.ToSyncOptions();
             string host = o.HostIsAuto ? VpnAdapter.FindAddress() : o.Host.Trim();
@@ -217,7 +236,7 @@ namespace PiaPortTray
             try
             {
                 Connected c = QbtConnector.Connect(o, PortSync.Hosts(o, host, QbtIniFile.BoundAddress),
-                    url => new QbtClient(url, s.ApiKey, s.IgnoreCertificateErrors), null, null);
+                    url => new QbtClient(url, s.ApiKey, cert), null, null);
                 using ((IDisposable)c.Client)
                 {
                     Dictionary<string, object> info = c.Client.GetTransferInfo();

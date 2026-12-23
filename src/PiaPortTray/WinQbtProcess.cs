@@ -6,10 +6,32 @@ using PiaPortTray.Core;
 
 namespace PiaPortTray
 {
+    /// <summary>qBittorrent was asked to close (or could not be asked) and is still open; nothing was force-closed.</summary>
+    public sealed class QbtStillOpenException : Exception
+    {
+        public readonly bool Asked;
+        public QbtStillOpenException(bool asked) : base("qBittorrent did not close.") { Asked = asked; }
+    }
+
     public sealed class WinQbtProcess : IQbtProcess
     {
         readonly string _configuredPath;
         static string _lastSeenPath; // remembered so a restart still works after qBittorrent has gone
+        static string _lastSeenOptions = ""; // the options it was started with (--profile=... and the like)
+
+        /// <summary>The command line of a running program, as Windows knows it, or null.</summary>
+        static string CommandLineOf(int pid)
+        {
+            try
+            {
+                using (var search = new System.Management.ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + pid))
+                using (System.Management.ManagementObjectCollection found = search.Get())
+                    foreach (System.Management.ManagementBaseObject o in found)
+                        using (o) return o["CommandLine"] as string;
+            }
+            catch { /* not allowed to look, or WMI is not available */ }
+            return null;
+        }
 
         public WinQbtProcess(string configuredExePath) { _configuredPath = (configuredExePath ?? "").Trim(); }
 
@@ -85,7 +107,12 @@ namespace PiaPortTray
             return FindExe();
         }
 
-        public void Restart(IQbtClient client)
+        /// <summary>The automatic restart: asks qBittorrent to close, and force-closes it when it has not after 30 seconds.</summary>
+        public void Restart(IQbtClient client) { Restart(client, true); }
+
+        /// <summary>With force off qBittorrent is never force-closed: when it is still open after being asked
+        /// (60 seconds), or cannot be asked, QbtStillOpenException is thrown and nothing else is done.</summary>
+        public void Restart(IQbtClient client, bool force)
         {
             Process[] ps = Find();
             try
@@ -98,15 +125,20 @@ namespace PiaPortTray
                 if (ps.Length > 0)
                 {
                     // Ask qBittorrent to close by itself first, so it saves its torrent state.
-                    if (client != null) { try { client.Shutdown(); } catch { } }
-                    if (!WaitAllExited(ps, client != null ? 30000 : 0))
+                    string line = CommandLineOf(ps[0].Id);
+                    if (line != null) _lastSeenOptions = WinRules.OptionsToKeep(line);
+                    bool asked = false;
+                    if (client != null) { try { client.Shutdown(); asked = true; } catch { } }
+                    if (!WaitAllExited(ps, asked ? (force ? 30000 : 60000) : 0))
                     {
+                        if (!force) throw new QbtStillOpenException(asked);
                         foreach (Process p in ps) { try { if (!p.HasExited) p.Kill(); } catch { } }
                         WaitAllExited(ps, 10000);
                     }
                     Thread.Sleep(3000);
                 }
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) });
+                // Started with the options it had, so a special profile or configuration is kept.
+                Process.Start(new ProcessStartInfo(path, _lastSeenOptions) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) });
             }
             finally { foreach (Process p in ps) p.Dispose(); }
         }

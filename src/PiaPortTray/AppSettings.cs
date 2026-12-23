@@ -25,6 +25,7 @@ namespace PiaPortTray
         public bool ReadQbtOnStart = true;
         public bool CheckForUpdates = true;
         public bool AutoInstallUpdates = true;
+        public string CertPin = "";   // SHA-256 of the self-signed certificate accepted for qBittorrent, empty = none yet
 
         public static string Folder
         {
@@ -72,6 +73,7 @@ namespace PiaPortTray
                 s.ReadQbtOnStart = MiniJson.GetBool(d, "readQbtOnStart") ?? s.ReadQbtOnStart;
                 s.CheckForUpdates = MiniJson.GetBool(d, "checkForUpdates") ?? s.CheckForUpdates;
                 s.AutoInstallUpdates = MiniJson.GetBool(d, "autoInstallUpdates") ?? s.AutoInstallUpdates;
+                s.CertPin = MiniJson.GetString(d, "certPin") ?? "";
                 s.ApiKey = Unprotect(MiniJson.GetString(d, "apiKeyProtected"));
             }
             catch (Exception ex)
@@ -111,7 +113,8 @@ namespace PiaPortTray
                 { "apiKeyProtected", Protect(ApiKey) },
                 { "piactlPath", PiactlPath }, { "qbtExePath", QbtExePath },
                 { "checkSeconds", CheckSeconds }, { "restartOnNoDht", RestartOnNoDht },
-                { "notifyOnChange", NotifyOnChange }, { "autoFind", AutoFind }, { "readQbtOnStart", ReadQbtOnStart }, { "checkForUpdates", CheckForUpdates }, { "autoInstallUpdates", AutoInstallUpdates }
+                { "notifyOnChange", NotifyOnChange }, { "autoFind", AutoFind }, { "readQbtOnStart", ReadQbtOnStart }, { "checkForUpdates", CheckForUpdates }, { "autoInstallUpdates", AutoInstallUpdates },
+                { "certPin", CertPin ?? "" }
             };
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, MiniJson.Write(d));

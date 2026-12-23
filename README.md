@@ -34,6 +34,15 @@ With "Read these from qBittorrent every time this program starts" ticked (the
 default), the same values are read again at each start, and what changed is
 written to the log.
 
+A found address is not kept for good: every 30 minutes the address as set is
+tried first again, so HTTPS comes back by itself.
+
+With "Accept a self-signed certificate" on, the first certificate qBittorrent
+answers with is remembered, and from then on only that one is accepted (or the
+one qBittorrent's own settings name, after you replace it). A certificate that
+is neither stops the check before the API key is sent. Press Test and Save in
+Settings to accept a new one by hand.
+
 The API key is only ever sent over plain HTTP to this PC's own addresses. For
 any other address HTTPS is required, and the automatic fallback never switches
 such an address to HTTP.

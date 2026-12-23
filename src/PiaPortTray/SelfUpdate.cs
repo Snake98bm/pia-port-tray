@@ -30,6 +30,9 @@ namespace PiaPortTray
             if (!info.ExeUrl.StartsWith(UpdateCheck.DownloadPrefix, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The download address is not this project's release page.");
 
+            // No checksum from GitHub, no install: the download could not be checked against anything.
+            if (info.Sha256 == null) throw new InvalidOperationException("GitHub gave no checksum for this release, so it is not installed by itself.");
+
             byte[] data;
             using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(120), MaxResponseContentBufferSize = MaxBytes })
             {
@@ -39,18 +42,20 @@ namespace PiaPortTray
             if (data.Length < 20 * 1024 || data[0] != (byte)'M' || data[1] != (byte)'Z')
                 throw new InvalidOperationException("The downloaded file is not a program.");
 
-            if (info.Sha256 != null)
-            {
-                string got;
-                using (SHA256 sha = SHA256.Create()) got = Hex(sha.ComputeHash(data));
-                if (!string.Equals(got, info.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The downloaded file does not match the checksum GitHub gives for it.");
-            }
+            string got;
+            using (SHA256 sha = SHA256.Create()) got = Hex(sha.ComputeHash(data));
+            if (!string.Equals(got, info.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The downloaded file does not match the checksum GitHub gives for it.");
 
             string fresh = NewPath;
             try
             {
-                File.WriteAllBytes(fresh, data);
+                // Written through to the disk, so a power cut cannot leave a half-written file to be swapped in.
+                using (var fs = new FileStream(fresh, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(data, 0, data.Length);
+                    fs.Flush(true);
+                }
             }
             catch (UnauthorizedAccessException)
             {
@@ -70,14 +75,28 @@ namespace PiaPortTray
 
                 string old = OldPath;
                 if (File.Exists(old)) File.Delete(old);
-                File.Move(ExePath, old);
-                try { File.Move(fresh, ExePath); }
-                catch { File.Move(old, ExePath); throw; } // put the running one back
+                Swap(fresh, ExePath, old);
             }
             catch
             {
                 try { if (File.Exists(fresh)) File.Delete(fresh); } catch { }
                 throw;
+            }
+        }
+
+        /// <summary>Puts the new file in the program's place and keeps the running one as "old". Windows does this as
+        /// one step (ReplaceFile), so a crash or power cut cannot leave the folder without the program. Only when
+        /// Windows refuses that are the two files renamed one after the other, as earlier versions did.</summary>
+        static void Swap(string fresh, string exe, string old)
+        {
+            try { File.Replace(fresh, exe, old, true); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
+            {
+                if (!File.Exists(fresh)) throw;                              // nothing left to put in place
+                if (File.Exists(exe) && !File.Exists(old)) File.Move(exe, old); // Windows changed nothing
+                if (File.Exists(exe)) throw;                                 // the running one could not be moved aside
+                try { File.Move(fresh, exe); }
+                catch { File.Move(old, exe); throw; }                        // put the running one back
             }
         }
 

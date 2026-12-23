@@ -1,29 +1,32 @@
-using System;
+using System.Collections.Generic;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using PiaPortTray.Core;
 
 namespace PiaPortTray
 {
     public static class VpnAdapter
     {
-        /// <summary>The IPv4 address of PIA's adapter when it is up (WireGuard "wgpia0" or the OpenVPN adapter), else null.
-        /// Matched by its description: it starts with "WireGuard" or contains "Private Internet".</summary>
+        /// <summary>The IPv4 address of PIA's adapter when it is up, else null. Which adapter is PIA's is decided by
+        /// WinRules.PickVpnAdapter: PIA's own names first, a lone WireGuard tunnel second, never a guess between several.</summary>
         public static string FindAddress()
         {
+            var names = new List<string>();
+            var descriptions = new List<string>();
+            var addresses = new List<string>();
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != OperationalStatus.Up) continue;
-                string d = nic.Description ?? "";
-                string n = nic.Name ?? "";
-                bool match = d.StartsWith("WireGuard", StringComparison.OrdinalIgnoreCase)
-                             || d.IndexOf("Private Internet", StringComparison.OrdinalIgnoreCase) >= 0
-                             || n.StartsWith("wgpia", StringComparison.OrdinalIgnoreCase);
-                if (!match) continue;
+                string ip = null;
                 foreach (UnicastIPAddressInformation a in nic.GetIPProperties().UnicastAddresses)
-                    if (a.Address.AddressFamily == AddressFamily.InterNetwork)
-                        return a.Address.ToString();
+                    if (a.Address.AddressFamily == AddressFamily.InterNetwork) { ip = a.Address.ToString(); break; }
+                if (ip == null) continue;
+                names.Add(nic.Name);
+                descriptions.Add(nic.Description);
+                addresses.Add(ip);
             }
-            return null;
+            int i = WinRules.PickVpnAdapter(names, descriptions);
+            return i < 0 ? null : addresses[i];
         }
     }
 }

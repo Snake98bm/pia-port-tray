@@ -11,6 +11,7 @@ namespace PiaPortTray.Core
         public bool? Https;      // WebUI\HTTPS\Enabled
         public string Address;   // WebUI\Address ("*" or empty = every address)
         public bool? Enabled;    // WebUI\Enabled
+        public string CertPath;  // WebUI\HTTPS\CertificatePath, the certificate file qBittorrent serves
         public string ApiKey;    // WebUI\APIKey (qBittorrent 5.2+, "qbt_" + 28 characters), null when none or malformed
 
         public static bool LooksLikeApiKey(string key)
@@ -66,6 +67,7 @@ namespace PiaPortTray.Core
                 else if (name.Equals(@"HTTPS\Enabled", StringComparison.OrdinalIgnoreCase)) r.Https = val.Equals("true", StringComparison.OrdinalIgnoreCase);
                 else if (name.Equals("Enabled", StringComparison.OrdinalIgnoreCase)) r.Enabled = val.Equals("true", StringComparison.OrdinalIgnoreCase);
                 else if (name.Equals("Address", StringComparison.OrdinalIgnoreCase)) r.Address = val;
+                else if (name.Equals(@"HTTPS\CertificatePath", StringComparison.OrdinalIgnoreCase)) r.CertPath = val.Length == 0 ? null : val.Replace(@"\\", @"\");
                 else if (name.Equals("APIKey", StringComparison.OrdinalIgnoreCase)) r.ApiKey = LooksLikeApiKey(val) ? val : null;
             }
             return r;

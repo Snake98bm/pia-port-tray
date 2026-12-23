@@ -365,6 +365,185 @@ namespace PiaPortTray.Tests
         }
 
         [Fact]
+        public void A_found_http_address_is_not_kept_for_good_the_address_as_set_is_tried_again_every_half_hour()
+        {
+            PortSync sync = Make(o => o.UseHttps = true);
+            DateTime clock = new DateTime(2026, 12, 23, 8, 0, 0);
+            sync.Now = () => clock;
+            Func<int> fallbacks = () => _log.FindAll(l => l.Contains("Using http://")).Count;
+            sync.RunOnce();
+            Assert.Equal(1, fallbacks());
+            for (int i = 0; i < 5; i++) { clock = clock.AddMinutes(5); sync.RunOnce(); }
+            Assert.Equal(1, fallbacks());            // 25 minutes: still straight to the found address
+            clock = clock.AddMinutes(6);
+            Assert.Equal(Level.Ok, sync.RunOnce().Level);
+            Assert.Equal(2, fallbacks());            // 31 minutes: HTTPS was tried first again
+            clock = clock.AddMinutes(5);
+            sync.RunOnce();
+            Assert.Equal(2, fallbacks());
+        }
+
+        [Fact]
+        public void Self_signed_certificate_is_accepted_only_when_it_is_the_remembered_or_the_configured_one()
+        {
+            var trusted = new CertPolicy();
+            Assert.True(trusted.Decide("aa", true));
+            Assert.False(trusted.Decide("aa", false));          // self-signed not allowed at all
+            Assert.False(trusted.Changed);
+
+            var p = new CertPolicy { AcceptSelfSigned = true };
+            Assert.True(p.Decide("AA11", false));               // the first one seen is taken
+            Assert.Equal("aa11", p.Accepted);
+            p.Pinned = "aa11"; p.Accepted = null;
+            Assert.True(p.Decide("AA11", false));
+            Assert.False(p.Decide("bb22", false));              // another program's certificate
+            Assert.True(p.Changed);
+            Assert.True(p.Decide("aa11", false));
+            Assert.False(p.Changed);
+            p.ExpectedFromQbt = () => "bb22";                   // qBittorrent's settings now name a new certificate
+            Assert.True(p.Decide("bb22", false));
+            Assert.Equal("bb22", p.Accepted);
+            Assert.False(p.Decide("cc33", false));
+            p.ExpectedFromQbt = () => { throw new IOException("gone"); };
+            Assert.False(p.Decide("cc33", false));
+            Assert.False(p.Decide(null, false));
+
+            byte[] der = { 1, 2, 3, 4, 5 };
+            string pem = "junk\n-----BEGIN CERTIFICATE-----\r\n" + Convert.ToBase64String(der) + "\r\n-----END CERTIFICATE-----\n";
+            Assert.Equal(CertPolicy.Thumbprint(der), CertPolicy.ThumbprintOfPem(pem));
+            Assert.Equal(64, CertPolicy.Thumbprint(der).Length);
+            Assert.Null(CertPolicy.ThumbprintOfPem("no certificate here"));
+            Assert.Null(CertPolicy.ThumbprintOfPem("-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----"));
+            Assert.Null(CertPolicy.ThumbprintOfPem(null));
+
+            QbtIni ini = QbtIni.Parse("[WebUI]\nHTTPS\\CertificatePath=C:/certs/qbt.crt\nPort=802\n");
+            Assert.Equal("C:/certs/qbt.crt", ini.CertPath);
+            Assert.Null(QbtIni.Parse("[WebUI]\nPort=802\n").CertPath);
+        }
+
+        /// <summary>A one-thread HTTPS server with a certificate made on the spot. Answers every request with the preferences.</summary>
+        sealed class TlsQbt : IDisposable
+        {
+            public readonly string Url;
+            public readonly string Thumbprint;
+            public int Requests;
+            readonly TcpListener _l = new TcpListener(IPAddress.Loopback, 0);
+            readonly System.Security.Cryptography.X509Certificates.X509Certificate2 _cert;
+
+            public TlsQbt()
+            {
+                using (var rsa = System.Security.Cryptography.RSA.Create(2048))
+                {
+                    var req = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=qbt-test", rsa,
+                        System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+                    _cert = req.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(30));
+                }
+                Thumbprint = CertPolicy.Thumbprint(_cert.RawData);
+                _l.Start();
+                Url = "https://127.0.0.1:" + ((IPEndPoint)_l.LocalEndpoint).Port;
+                new Thread(Loop) { IsBackground = true }.Start();
+            }
+
+            void Loop()
+            {
+                while (true)
+                {
+                    TcpClient c;
+                    try { c = _l.AcceptTcpClient(); } catch { return; }
+                    try
+                    {
+                        using (c)
+                        using (var ssl = new System.Net.Security.SslStream(c.GetStream()))
+                        {
+                            ssl.AuthenticateAsServer(_cert);
+                            var buf = new byte[4096];
+                            int n = ssl.Read(buf, 0, buf.Length);
+                            if (n <= 0) continue;       // the client left after seeing the certificate: nothing was sent
+                            if (Encoding.ASCII.GetString(buf, 0, n).Contains("Authorization: Bearer")) Interlocked.Increment(ref Requests);
+                            byte[] body = Encoding.ASCII.GetBytes("{\"listen_port\":43210,\"dht\":true}");
+                            byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
+                            ssl.Write(head); ssl.Write(body); ssl.Flush();
+                        }
+                    }
+                    catch { /* the client turned the certificate away */ }
+                }
+            }
+
+            public void Dispose() { _l.Stop(); _cert.Dispose(); }
+        }
+
+        [Fact]
+        public void Api_key_is_not_sent_to_an_https_server_with_another_certificate_than_the_remembered_one()
+        {
+            using (var real = new TlsQbt())
+            using (var other = new TlsQbt())
+            {
+                // first contact: taken and reported so it can be remembered
+                var policy = new CertPolicy { AcceptSelfSigned = true };
+                using (var c = new QbtClient(real.Url, FakeQbt.Key, policy, 5))
+                    Assert.Equal(43210, MiniJson.GetLong(c.GetPreferences(), "listen_port"));
+                Assert.Equal(real.Thumbprint, policy.Accepted);
+                Assert.Equal(1, real.Requests);
+
+                // remembered: the same server still works, a different certificate on the port does not get a request
+                policy.Pinned = real.Thumbprint;
+                using (var c = new QbtClient(real.Url, FakeQbt.Key, policy, 5)) c.GetPreferences();
+                using (var c = new QbtClient(other.Url, FakeQbt.Key, policy, 5))
+                {
+                    QbtException ex = Assert.Throws<QbtException>(() => c.GetPreferences());
+                    Assert.Equal(CertPolicy.ChangedMessage, ex.Message);
+                    Assert.Null(ex.InnerException);     // final: no fallback to plain HTTP follows
+                }
+                Assert.Equal(0, other.Requests);
+
+                // self-signed not allowed at all: unreachable, as before
+                using (var c = new QbtClient(real.Url, FakeQbt.Key, false, 5))
+                    Assert.NotNull(Assert.Throws<QbtException>(() => c.GetPreferences()).InnerException);
+            }
+        }
+
+        [Fact]
+        public void Restart_keeps_the_options_qbittorrent_was_started_with_but_not_a_torrent_it_was_opened_with()
+        {
+            Assert.Equal("--profile=\"D:\\my profile\" --configuration=vpn",
+                WinRules.OptionsToKeep("\"C:\\Program Files\\qBittorrent\\qbittorrent.exe\" --profile=\"D:\\my profile\" \"D:\\new file.torrent\" --configuration=vpn magnet:?xt=urn:btih:abc"));
+            Assert.Equal("--no-splash", WinRules.OptionsToKeep("C:\\qbt\\qbittorrent.exe   --no-splash"));
+            Assert.Equal("\"--profile=D:\\a b\"", WinRules.OptionsToKeep("qbittorrent.exe \"--profile=D:\\a b\""));
+            Assert.Equal("", WinRules.OptionsToKeep("\"C:\\Program Files\\qBittorrent\\qbittorrent.exe\""));
+            Assert.Equal("", WinRules.OptionsToKeep(null));
+        }
+
+        [Fact]
+        public void Sign_in_entry_rules()
+        {
+            Assert.False(WinRules.StartupSwitchedOff(null));
+            Assert.False(WinRules.StartupSwitchedOff(new byte[0]));
+            Assert.False(WinRules.StartupSwitchedOff(new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }));
+            Assert.False(WinRules.StartupSwitchedOff(new byte[] { 6, 0, 0, 0 }));
+            Assert.True(WinRules.StartupSwitchedOff(new byte[] { 3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8 }));
+            Assert.True(WinRules.StartupSwitchedOff(new byte[] { 7 }));
+            Assert.Equal("C:\\My Tools\\PiaPortTray.exe", WinRules.PathInRunValue("\"C:\\My Tools\\PiaPortTray.exe\""));
+            Assert.Equal("C:\\Tools\\PiaPortTray.exe", WinRules.PathInRunValue("C:\\Tools\\PiaPortTray.exe --x"));
+            Assert.Null(WinRules.PathInRunValue(""));
+        }
+
+        [Fact]
+        public void Pia_adapter_is_never_guessed_between_several_wireguard_tunnels()
+        {
+            Func<string[], string[], int> pick = (n, d) => WinRules.PickVpnAdapter(n, d);
+            // PIA's own name wins, wherever it is in the list
+            Assert.Equal(2, pick(new[] { "Ethernet", "work-vpn", "wgpia0" }, new[] { "Intel", "WireGuard Tunnel", "WireGuard Tunnel" }));
+            // the OpenVPN adapter
+            Assert.Equal(1, pick(new[] { "work-vpn", "Local Area Connection" }, new[] { "WireGuard Tunnel", "Private Internet Access Network Adapter" }));
+            // a lone WireGuard tunnel is taken as before
+            Assert.Equal(1, pick(new[] { "Ethernet", "tunnel" }, new[] { "Intel", "WireGuard Tunnel" }));
+            // two tunnels, neither PIA's by name: no guess
+            Assert.Equal(-1, pick(new[] { "work-vpn", "home" }, new[] { "WireGuard Tunnel", "WireGuard Tunnel #2" }));
+            Assert.Equal(-1, pick(new[] { "Ethernet" }, new[] { "Intel" }));
+            Assert.Equal(-1, pick(new string[0], new string[0]));
+        }
+
+        [Fact]
         public void Https_setting_against_a_plain_http_port_says_untick_https_when_auto_find_is_off()
         {
             CheckResult r = Make(o => { o.UseHttps = true; o.AutoFind = false; }).RunOnce();

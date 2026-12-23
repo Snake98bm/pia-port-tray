@@ -39,6 +39,7 @@ namespace PiaPortTray.Core
         public int DhtGraceSeconds = 180;     // no DHT restart this soon after qBittorrent started
         public int DhtRestartsBeforePause = 2;  // restarts in a row that did not bring DHT back
         public int DhtPauseMinutes = 60;      // then leave qBittorrent alone this long
+        public int RetrySetAddressMinutes = 30; // while on a found address: how often the address as set is tried again
         public bool AutoFind = true;          // when the address as set fails: try HTTP/HTTPS and the other local addresses
 
         public bool HostIsAuto { get { return string.IsNullOrWhiteSpace(Host) || Host.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase); } }
@@ -65,6 +66,7 @@ namespace PiaPortTray.Core
         int _dhtZeroInARow;
         int _dhtRestartsInARow;
         DateTime _dhtPausedUntil = DateTime.MinValue;
+        DateTime _retrySetAddressAt = DateTime.MinValue;
 
         /// <summary>The clock, replaceable in tests.</summary>
         public Func<DateTime> Now = () => DateTime.Now;
@@ -142,7 +144,18 @@ namespace PiaPortTray.Core
             // An address found earlier is only tried first while it is still one of this PC's candidates (the VPN address changes).
             string remembered = LastGoodUrl;
             try { if (remembered != null && !hosts.Contains(new Uri(remembered).Host.Trim('[', ']'))) remembered = null; } catch { remembered = null; }
+            // A found address (plain HTTP, or another of this PC's addresses) is not kept for good:
+            // every so often the address as set gets the first try again, so HTTPS comes back by itself.
+            string asSet = _o.BaseUrl(hosts[0], _o.UseHttps);
+            bool retried = false;
+            if (remembered != null && !string.Equals(remembered, asSet, StringComparison.OrdinalIgnoreCase) && Now() >= _retrySetAddressAt)
+            {
+                remembered = null;
+                retried = true;
+            }
             Connected conn = QbtConnector.Connect(_o, hosts, _clientFor, remembered, _log);
+            if (string.Equals(conn.Url, asSet, StringComparison.OrdinalIgnoreCase)) _retrySetAddressAt = DateTime.MinValue;
+            else if (retried || _retrySetAddressAt == DateTime.MinValue) _retrySetAddressAt = Now().AddMinutes(Math.Max(1, _o.RetrySetAddressMinutes));
             LastGoodUrl = conn.Url;
             IQbtClient client = conn.Client;
             try

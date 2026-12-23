@@ -33,6 +33,7 @@ namespace PiaPortTray
         string _balloonUrl;        // page to open when the current notification is clicked
         Level? _lastLevel;
         SettingsForm _openSettings;
+        CertPolicy _cert = new CertPolicy();
 
         static string Version
         {
@@ -99,8 +100,9 @@ namespace PiaPortTray
             _tray.DoubleClick += (s, e) => ShowSettings();
             _tray.BalloonTipClicked += (s, e) => { if (_balloonUrl != null) OpenPage(_balloonUrl); };
 
-            // The program was moved: keep the sign-in entry pointing at this copy.
-            try { if (Autostart.PointsElsewhere()) Autostart.Set(true); } catch { }
+            // The program was moved (the file the sign-in entry names is gone): point the entry at this copy.
+            // An entry for another copy that still exists is left alone.
+            try { if (Autostart.PointsAtMissingFile()) Autostart.Repoint(); } catch { }
 
             Log.Write("PIA Port Tray " + Version + (afterUpdate ? " started after an update." : " started."));
             if (afterUpdate && _settings.NotifyOnChange)
@@ -131,8 +133,10 @@ namespace PiaPortTray
         {
             AppSettings s = _settings;
             SyncOptions o = s.ToSyncOptions();
+            CertPolicy cert = new CertPolicy { AcceptSelfSigned = s.IgnoreCertificateErrors, Pinned = s.CertPin ?? "", ExpectedFromQbt = QbtIniFile.ExpectedCertThumbprint };
+            _cert = cert;
             _sync = new PortSync(o, new PiaCtl(s.PiactlPath), VpnAdapter.FindAddress,
-                url => new QbtClient(url, o.ApiKey, o.IgnoreCertificateErrors),
+                url => new QbtClient(url, o.ApiKey, cert),
                 new WinQbtProcess(s.QbtExePath), Log.Write, QbtIniFile.BoundAddress);
         }
 
@@ -184,8 +188,23 @@ namespace PiaPortTray
             return true;
         }
 
+        /// <summary>Remembers the self-signed certificate qBittorrent answered with (the first one seen, or the new
+        /// one its settings point at), so that only that one is accepted from now on.</summary>
+        void RememberCertificate()
+        {
+            string accepted = _cert.Accepted;
+            if (accepted == null || string.Equals(accepted, _settings.CertPin, StringComparison.OrdinalIgnoreCase)) return;
+            bool first = string.IsNullOrEmpty(_settings.CertPin);
+            _settings.CertPin = accepted;
+            _cert.Pinned = accepted;
+            try { _settings.Save(); } catch (Exception ex) { Log.Write("Could not save the settings: " + ex.Message); }
+            Log.Write(first ? "qBittorrent's certificate is remembered. Only this one is accepted from now on."
+                            : "qBittorrent has a new certificate (the one its settings name). It is remembered now.");
+        }
+
         void Show(CheckResult r)
         {
+            if (_saved) RememberCertificate();
             if (r.KeyRefused && AdoptNewKey()) return;
             SetStatus(r.Level, r.Summary);
             _miPorts.Text = "PIA port: " + (r.PiaPort.HasValue ? r.PiaPort.Value.ToString() : "none")
@@ -231,6 +250,7 @@ namespace PiaPortTray
             _settings.AutoInstallUpdates = on;
             try { _settings.Save(); }
             catch (Exception ex) { MessageBox.Show("Could not save the settings: " + ex.Message, "PIA Port Tray"); }
+            if (_openSettings != null) _openSettings.ShowUpdateChoice(on, on); // or its Save would put the old choice back
             Log.Write("Automatic updates switched " + (on ? "on." : "off."));
             if (on) { _installFailedFor = null; _nextUpdateCheckTicks = DateTime.UtcNow.AddSeconds(5).Ticks; }
         }
@@ -246,6 +266,13 @@ namespace PiaPortTray
         async void InstallUpdate(UpdateInfo info, bool askedByUser)
         {
             if (_installing || _exiting) return;
+            if (_openSettings != null)
+            {
+                // Installing restarts the program, which would close Settings and drop what was typed there.
+                if (askedByUser) MessageBox.Show("Close the Settings window first, then install the update.", "PIA Port Tray");
+                else _nextUpdateCheckTicks = DateTime.UtcNow.AddMinutes(2).Ticks;
+                return;
+            }
             if (_busy && !askedByUser) { _nextUpdateCheckTicks = DateTime.UtcNow.AddMinutes(2).Ticks; return; }
             if (_busy) { if (askedByUser) MessageBox.Show("A check is running. Try again in a moment.", "PIA Port Tray"); return; }
             _installing = true;
@@ -349,7 +376,12 @@ namespace PiaPortTray
 
         void ToggleAutostart()
         {
-            try { Autostart.Set(!Autostart.IsEnabled()); }
+            try
+            {
+                bool on = !Autostart.IsEnabled();
+                Autostart.Set(on);
+                if (_openSettings != null) _openSettings.ShowAutostart(on);
+            }
             catch (Exception ex) { MessageBox.Show("Could not change the sign-in setting: " + ex.Message, "PIA Port Tray"); }
         }
 
@@ -384,20 +416,40 @@ namespace PiaPortTray
             if (MessageBox.Show("Close qBittorrent and start it again?", "PIA Port Tray", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             _busy = true;
             AppSettings s = _settings;
+            CertPolicy cert = _cert;
             string url = CurrentBaseUrl();
             string error = null;
-            await Task.Run(() =>
+            QbtStillOpenException stillOpen = null;
+            Func<bool, Task> restart = force => Task.Run(() =>
             {
                 QbtClient client = null;
+                error = null;
+                stillOpen = null;
                 try
                 {
-                    if (url != null && !string.IsNullOrWhiteSpace(s.ApiKey)) client = new QbtClient(url, s.ApiKey, s.IgnoreCertificateErrors);
-                    new WinQbtProcess(s.QbtExePath).Restart(client);
-                    Log.Write("qBittorrent restarted from the menu.");
+                    if (url != null && !string.IsNullOrWhiteSpace(s.ApiKey))
+                    {
+                        try { client = new QbtClient(url, s.ApiKey, cert); } catch (QbtException) { /* cannot ask it; handled as "not asked" */ }
+                    }
+                    new WinQbtProcess(s.QbtExePath).Restart(client, force);
+                    Log.Write("qBittorrent restarted from the menu" + (force ? " (force-closed if it did not close by itself)." : "."));
                 }
+                catch (QbtStillOpenException ex) { stillOpen = ex; }
                 catch (Exception ex) { error = ex.Message; Log.Write("Restart failed: " + ex.Message); }
                 finally { if (client != null) client.Dispose(); }
             });
+            // First the gentle way only: qBittorrent is asked to close and given a minute. It is force-closed
+            // only after a second, separate yes.
+            await restart(false);
+            if (stillOpen != null && !_exiting)
+            {
+                string why = stillOpen.Asked ? "qBittorrent was asked to close but is still open after a minute."
+                                             : "qBittorrent could not be asked to close (its Web UI did not answer).";
+                Log.Write(why + " Nothing was force-closed.");
+                if (MessageBox.Show(why + "\n\nForce-close it and start it again? Recent changes it has not saved yet can be lost.",
+                        "PIA Port Tray", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                    await restart(true);
+            }
             _busy = false;
             if (_exiting) return;
             if (error != null) MessageBox.Show(error, "PIA Port Tray", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -416,8 +468,13 @@ namespace PiaPortTray
                 _settings = f.Result;
                 try { _settings.Save(); _saved = true; }
                 catch (Exception ex) { MessageBox.Show("Could not save the settings: " + ex.Message, "PIA Port Tray"); }
-                try { Autostart.Set(f.StartWithWindows); }
-                catch (Exception ex) { MessageBox.Show("Could not change the sign-in setting: " + ex.Message, "PIA Port Tray"); }
+                // Only when the tick was changed: a Save for another reason must not repoint the sign-in entry
+                // at this copy or undo what Task Manager says.
+                if (f.StartWithWindowsChanged)
+                {
+                    try { Autostart.Set(f.StartWithWindows); }
+                    catch (Exception ex) { MessageBox.Show("Could not change the sign-in setting: " + ex.Message, "PIA Port Tray"); }
+                }
                 Log.Write("Settings saved.");
                 Rebuild();
                 ScheduleIn(1);

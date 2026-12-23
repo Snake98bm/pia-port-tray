@@ -28,16 +28,23 @@ namespace PiaPortTray.Core
     {
         readonly HttpClient _http;
         readonly string _base;
+        readonly CertPolicy _cert;
 
+        /// <summary>Without a remembered certificate: with ignoreCertificateErrors any certificate is accepted.</summary>
         public QbtClient(string baseUrl, string apiKey, bool ignoreCertificateErrors, int timeoutSeconds = 15)
+            : this(baseUrl, apiKey, new CertPolicy { AcceptSelfSigned = ignoreCertificateErrors }, timeoutSeconds) { }
+
+        public QbtClient(string baseUrl, string apiKey, CertPolicy cert, int timeoutSeconds = 15)
         {
+            _cert = cert ?? new CertPolicy();
             if (string.IsNullOrWhiteSpace(apiKey)) throw new QbtException("No API key is set. Open Settings and paste the key from qBittorrent (Options > WebUI > API Key).");
             // Last line of defence: whatever asked for this client, the key never leaves this PC unencrypted.
             if (!LocalAddress.KeyMayGoTo(baseUrl)) throw new QbtException(LocalAddress.Refusal(baseUrl));
             _base = baseUrl.TrimEnd('/') + "/api/v2/";
             var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false };
-            if (ignoreCertificateErrors)
-                handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true;
+            CertPolicy policy = _cert;
+            handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) =>
+                policy.Decide(c == null ? null : CertPolicy.Thumbprint(c.GetRawCertData()), e == System.Net.Security.SslPolicyErrors.None);
             _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(timeoutSeconds) };
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
         }
@@ -56,6 +63,7 @@ namespace PiaPortTray.Core
 
         string Send(HttpMethod method, string path, string form)
         {
+            _cert.Changed = false;
             try
             {
                 using (var req = new HttpRequestMessage(method, _base + path))
@@ -75,6 +83,8 @@ namespace PiaPortTray.Core
             catch (QbtException) { throw; }
             catch (Exception ex)
             {
+                // A certificate that is not the remembered one: final, never a reason to try plain HTTP instead.
+                if (_cert.Changed) throw new QbtException(CertPolicy.ChangedMessage);
                 Exception inner = ex;
                 while (inner.InnerException != null) inner = inner.InnerException;
                 string why = ex is OperationCanceledException ? "no answer in time" : inner.Message;
